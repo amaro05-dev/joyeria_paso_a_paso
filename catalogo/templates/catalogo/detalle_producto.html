@@ -1,0 +1,49 @@
+{% extends "catalogo/base.html" %}
+
+{% block title %}{{ producto.nombre }} | Joyería{% endblock %}
+
+{% block content %}
+    <a class="volver" href="{% url 'catalogo:catalogo' %}">
+        ← Volver al catálogo
+    </a>
+
+    <article class="detalle">
+        <div>
+            {% if producto.imagen %}
+                <img
+                    class="imagen-detalle"
+                    src="{{ producto.imagen.url }}"
+                    alt="{{ producto.nombre }}"
+                >
+            {% else %}
+                <div class="sin-imagen">Sin imagen</div>
+            {% endif %}
+        </div>
+
+        <div>
+            <a
+                class="texto-secundario"
+                href="{% url 'catalogo:productos_por_categoria' producto.categoria.pk %}"
+            >
+                {{ producto.categoria.nombre }}
+            </a>
+
+            <h1>{{ producto.nombre }}</h1>
+
+            <p class="precio">${{ producto.precio }}</p>
+
+            {% if producto.stock > 0 %}
+                <p>Disponible — Stock: {{ producto.stock }}</p>
+            {% else %}
+                <p class="texto-secundario">Sin stock</p>
+            {% endif %}
+
+            {% if producto.descripcion %}
+                <h2>Descripción</h2>
+                <div class="descripcion">
+                    {{ producto.descripcion|linebreaksbr }}
+                </div>
+            {% endif %}
+        </div>
+    </article>
+{% endblock %}

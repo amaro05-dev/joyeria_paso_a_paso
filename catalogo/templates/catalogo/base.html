@@ -1,0 +1,36 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>{% block title %}Catálogo de joyería{% endblock %}</title>
+
+    <link rel="stylesheet" href="{% static 'catalogo/css/estilos.css' %}">
+</head>
+<body>
+    <header class="encabezado">
+        <div class="contenedor barra">
+            <a class="marca" href="{% url 'catalogo:catalogo' %}">
+                Joyería
+            </a>
+
+            <nav aria-label="Navegación principal">
+                <a href="{% url 'catalogo:catalogo' %}">Catálogo</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="contenedor contenido">
+        {% block content %}
+        {% endblock %}
+    </main>
+
+    <footer class="pie">
+        <div class="contenedor">
+            <p>Proyecto de joyería — Taller Integrador II</p>
+        </div>
+    </footer>
+</body>
+</html>

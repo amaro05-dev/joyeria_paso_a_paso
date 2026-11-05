@@ -1,0 +1,60 @@
+<form
+    class="buscador"
+    method="get"
+    action="{{ url_listado }}"
+    role="search"
+>
+    <label for="busqueda">{{ etiqueta_busqueda }}</label>
+
+    <div class="buscador-controles">
+        <input
+            type="search"
+            id="busqueda"
+            name="q"
+            value="{{ busqueda }}"
+            placeholder="Nombre o descripción"
+        >
+
+        <label for="orden">Ordenar por</label>
+
+        <select id="orden" name="orden">
+            <option
+                value="nombre"
+                {% if orden == "nombre" %}selected{% endif %}
+            >
+                Nombre: A a Z
+            </option>
+
+            <option
+                value="precio_asc"
+                {% if orden == "precio_asc" %}selected{% endif %}
+            >
+                Precio: menor a mayor
+            </option>
+
+            <option
+                value="precio_desc"
+                {% if orden == "precio_desc" %}selected{% endif %}
+            >
+                Precio: mayor a menor
+            </option>
+        </select>
+
+        <label class="opcion-stock" for="disponibles">
+            <input
+                type="checkbox"
+                id="disponibles"
+                name="disponibles"
+                value="1"
+                {% if solo_disponibles %}checked{% endif %}
+            >
+            Solo productos con stock
+        </label>
+
+        <button type="submit">Aplicar</button>
+
+        {% if busqueda or orden != "nombre" or solo_disponibles %}
+            <a href="{{ url_listado }}">Limpiar</a>
+        {% endif %}
+    </div>
+</form>

@@ -1,0 +1,28 @@
+{% if pagina.has_other_pages %}
+    <nav class="paginacion" aria-label="Páginas de productos">
+        {% if pagina.has_previous %}
+            <a href="?page=1&amp;q={{ busqueda|urlencode }}&amp;orden={{ orden|urlencode }}{% if solo_disponibles %}&amp;disponibles=1{% endif %}">
+                Primera
+            </a>
+
+            <a href="?page={{ pagina.previous_page_number }}&amp;q={{ busqueda|urlencode }}&amp;orden={{ orden|urlencode }}{% if solo_disponibles %}&amp;disponibles=1{% endif %}">
+                ← Anterior
+            </a>
+        {% endif %}
+
+        <span aria-current="page">
+            Página {{ pagina.number }}
+            de {{ pagina.paginator.num_pages }}
+        </span>
+
+        {% if pagina.has_next %}
+            <a href="?page={{ pagina.next_page_number }}&amp;q={{ busqueda|urlencode }}&amp;orden={{ orden|urlencode }}{% if solo_disponibles %}&amp;disponibles=1{% endif %}">
+                Siguiente →
+            </a>
+
+            <a href="?page={{ pagina.paginator.num_pages }}&amp;q={{ busqueda|urlencode }}&amp;orden={{ orden|urlencode }}{% if solo_disponibles %}&amp;disponibles=1{% endif %}">
+                Última
+            </a>
+        {% endif %}
+    </nav>
+{% endif %}

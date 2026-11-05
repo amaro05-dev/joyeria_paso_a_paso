@@ -1,0 +1,21 @@
+
+# Variables y secretos
+.env
+.env.*
+!.env.example
+
+# Entorno virtual
+venv/
+.venv/
+
+# Archivos generados por Python
+__pycache__/
+*.py[cod]
+
+# Imágenes subidas y archivos estáticos recopilados
+media/
+staticfiles/
+
+# Archivos locales
+*.log
+db.sqlite3

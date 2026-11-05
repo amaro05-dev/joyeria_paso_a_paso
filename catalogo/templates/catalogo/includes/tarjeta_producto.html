@@ -1,0 +1,34 @@
+<article class="tarjeta">
+    <a href="{% url 'catalogo:detalle_producto' producto.pk %}">
+        {% if producto.imagen %}
+            <img
+                class="imagen-producto"
+                src="{{ producto.imagen.url }}"
+                alt="{{ producto.nombre }}"
+                loading="lazy"
+            >
+        {% else %}
+            <div class="sin-imagen">Sin imagen</div>
+        {% endif %}
+    </a>
+
+    <div class="tarjeta-contenido">
+        <p class="texto-secundario">
+            {{ producto.categoria.nombre }}
+        </p>
+
+        <h3>
+            <a href="{% url 'catalogo:detalle_producto' producto.pk %}">
+                {{ producto.nombre }}
+            </a>
+        </h3>
+
+        <p class="precio">${{ producto.precio }}</p>
+
+        {% if producto.stock > 0 %}
+            <p>Disponible</p>
+        {% else %}
+            <p class="texto-secundario">Sin stock</p>
+        {% endif %}
+    </div>
+</article>

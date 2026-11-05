@@ -1,0 +1,273 @@
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    font-family: Arial, sans-serif;
+    line-height: 1.6;
+    color: #292524;
+    background-color: #faf8f5;
+}
+
+a {
+    color: inherit;
+    text-underline-offset: 4px;
+}
+
+a:hover {
+    color: #7b532c;
+}
+
+a:focus-visible {
+    outline: 3px solid #7b532c;
+    outline-offset: 4px;
+}
+
+.contenedor {
+    width: min(1100px, 92%);
+    margin: 0 auto;
+}
+
+.encabezado {
+    background-color: #ffffff;
+    border-bottom: 1px solid #e7e0d8;
+}
+
+.barra {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    padding: 20px 0;
+}
+
+.marca {
+    font-size: 1.5rem;
+    font-weight: bold;
+    text-decoration: none;
+}
+
+.contenido {
+    flex: 1;
+    padding-top: 32px;
+    padding-bottom: 48px;
+}
+
+.texto-secundario {
+    color: #6b625a;
+}
+
+.categorias {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin: 24px 0 36px;
+}
+
+.etiqueta {
+    padding: 8px 16px;
+    border: 1px solid #b9a58d;
+    border-radius: 24px;
+    text-decoration: none;
+    background-color: #ffffff;
+}
+
+.etiqueta:hover {
+    background-color: #eee6db;
+}
+
+.grilla {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+    gap: 24px;
+}
+
+.tarjeta {
+    overflow: hidden;
+    border: 1px solid #e7e0d8;
+    border-radius: 12px;
+    background-color: #ffffff;
+}
+
+.tarjeta-contenido {
+    padding: 20px;
+}
+
+.tarjeta h2,
+.tarjeta h3 {
+    margin: 8px 0;
+    font-size: 1.2rem;
+}
+
+.tarjeta h2 a,
+.tarjeta h3 a {
+    text-decoration: none;
+}
+
+.imagen-producto {
+    display: block;
+    width: 100%;
+    height: 260px;
+    object-fit: contain;
+    background-color: #ffffff;
+}
+
+.sin-imagen {
+    display: grid;
+    place-items: center;
+    min-height: 260px;
+    color: #6b625a;
+    background-color: #eee9e2;
+}
+
+.precio {
+    font-size: 1.4rem;
+    font-weight: bold;
+    color: #76512d;
+}
+
+.volver {
+    display: inline-block;
+    margin-bottom: 24px;
+}
+
+.detalle {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+    gap: 40px;
+}
+
+.imagen-detalle {
+    display: block;
+    width: 100%;
+    max-height: 520px;
+    object-fit: contain;
+    border-radius: 12px;
+    background-color: #ffffff;
+}
+
+.descripcion {
+    overflow-wrap: anywhere;
+}
+
+.pie {
+    padding: 20px 0;
+    text-align: center;
+    color: #6b625a;
+    border-top: 1px solid #e7e0d8;
+}
+
+@media (max-width: 700px) {
+    .detalle {
+        grid-template-columns: 1fr;
+        gap: 24px;
+    }
+
+    .barra {
+        flex-wrap: wrap;
+    }
+}
+
+
+.buscador {
+    margin: 24px 0;
+}
+
+.buscador label {
+    display: block;
+    margin-bottom: 8px;
+    font-weight: bold;
+}
+
+.buscador-controles {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+}
+
+.buscador input {
+    flex: 1 1 240px;
+    min-width: 0;
+    padding: 12px 14px;
+    border: 1px solid #b9a58d;
+    border-radius: 8px;
+    background-color: #ffffff;
+    font: inherit;
+}
+
+.buscador button {
+    padding: 12px 20px;
+    border: 1px solid #76512d;
+    border-radius: 8px;
+    background-color: #76512d;
+    color: #ffffff;
+    font: inherit;
+    cursor: pointer;
+}
+
+.buscador button:hover {
+    background-color: #5e4024;
+}
+
+
+.buscador select {
+    max-width: 100%;
+    padding: 12px 14px;
+    border: 1px solid #b9a58d;
+    border-radius: 8px;
+    background-color: #ffffff;
+    color: #292524;
+    font: inherit;
+}
+
+.buscador-controles label {
+    margin-bottom: 0;
+}
+
+.paginacion {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 12px;
+    margin-top: 36px;
+}
+
+.paginacion a {
+    padding: 8px 14px;
+    border: 1px solid #b9a58d;
+    border-radius: 8px;
+    background-color: #ffffff;
+    text-decoration: none;
+}
+
+.paginacion a:hover {
+    background-color: #eee6db;
+}
+
+.paginacion span {
+    padding: 8px;
+    color: #6b625a;
+}
+
+
+.buscador .opcion-stock {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    font-weight: normal;
+}
+
+.buscador .opcion-stock input {
+    flex: none;
+    width: auto;
+    padding: 0;
+    margin: 0;
+}

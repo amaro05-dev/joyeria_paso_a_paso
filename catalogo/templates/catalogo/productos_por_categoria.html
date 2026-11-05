@@ -1,0 +1,42 @@
+{% extends "catalogo/base.html" %}
+
+{% block title %}{{ categoria.nombre }} | Joyería{% endblock %}
+
+{% block content %}
+    <a class="volver" href="{% url 'catalogo:catalogo' %}">
+        ← Volver al catálogo
+    </a>
+
+    <h1>{{ categoria.nombre }}</h1>
+
+    {% if categoria.descripcion %}
+        <p class="texto-secundario">
+            {{ categoria.descripcion }}
+        </p>
+    {% endif %}
+
+    {% url 'catalogo:catalogo' as url_listado %}
+{% include "catalogo/includes/filtros_productos.html" with url_listado=url_listado etiqueta_busqueda="Buscar productos" busqueda=busqueda orden=orden solo_disponibles=solo_disponibles only %}
+    {% if busqueda %}
+        <h2>Resultados para «{{ busqueda }}»</h2>
+    {% else %}
+        <h2>Productos de {{ categoria.nombre }}</h2>
+    {% endif %}
+
+    <div class="grilla">
+        {% for producto in productos %}
+            {% include "catalogo/includes/tarjeta_producto.html" with producto=producto only %}
+        {% empty %}
+            {% if busqueda %}
+                <p>
+                    No encontramos productos con esa búsqueda
+                    en {{ categoria.nombre }}.
+                </p>
+            {% else %}
+                <p>No hay productos activos en esta categoría.</p>
+            {% endif %}
+        {% endfor %}
+    </div>
+
+    {% include "catalogo/includes/paginacion.html" with pagina=pagina busqueda=busqueda orden=orden only %}
+{% endblock %}
