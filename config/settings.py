@@ -24,12 +24,14 @@ ALLOWED_HOSTS = []
 
 INSTALLED_APPS = [
     "catalogo.apps.CatalogoConfig",
+    "cuentas.apps.CuentasConfig",
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    "carrito.apps.CarritoConfig",
 ]
 
 MIDDLEWARE = [
@@ -99,7 +101,7 @@ AUTH_PASSWORD_VALIDATORS = [
 # Internationalization
 # https://docs.djangoproject.com/en/6.1/topics/i18n/
 
-LANGUAGE_CODE = 'en-us'
+LANGUAGE_CODE = 'es-cl'
 
 TIME_ZONE = 'UTC'
 
@@ -125,3 +127,9 @@ MAILERS = {
 
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+
+
+# Autenticación
+LOGIN_URL = "cuentas:login"
+LOGIN_REDIRECT_URL = "catalogo:catalogo"
+LOGOUT_REDIRECT_URL = "catalogo:catalogo"

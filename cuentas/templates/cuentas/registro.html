@@ -1,0 +1,34 @@
+{% extends "catalogo/base.html" %}
+
+{% block title %}Crear cuenta | Joyería{% endblock %}
+
+{% block content %}
+    <h1>Crear cuenta</h1>
+
+    <p class="texto-secundario">
+        Registrarte es opcional. También podrás comprar como invitado.
+    </p>
+
+    <form method="post" action="{% url 'cuentas:registro' %}">
+        {% csrf_token %}
+
+        {{ form.as_p }}
+
+        <button type="submit">
+            Crear cuenta
+        </button>
+    </form>
+
+    <p>
+        ¿Ya tienes una cuenta?
+        <a href="{% url 'cuentas:login' %}">
+            Iniciar sesión
+        </a>
+    </p>
+
+    <p>
+        <a href="{% url 'catalogo:catalogo' %}">
+            Continuar explorando sin registrarme
+        </a>
+    </p>
+{% endblock %}

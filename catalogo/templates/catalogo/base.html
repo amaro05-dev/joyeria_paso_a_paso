@@ -17,15 +17,57 @@
             </a>
 
             <nav aria-label="Navegación principal">
-                <a href="{% url 'catalogo:catalogo' %}">Catálogo</a>
+                <a href="{% url 'catalogo:catalogo' %}">
+                    Catálogo
+                </a>
+
+                <a href="{% url 'carrito:detalle' %}">
+                    Carrito
+                </a>
+
+                {% if user.is_authenticated %}
+                    <span class="saludo-usuario">
+                        Hola, {{ user.username }}
+                    </span>
+
+                    <form
+                        class="formulario-logout"
+                        method="post"
+                        action="{% url 'cuentas:logout' %}"
+                    >
+                        {% csrf_token %}
+
+                        <button class="boton-logout" type="submit">
+                            Cerrar sesión
+                        </button>
+                    </form>
+                {% else %}
+                    <a href="{% url 'cuentas:login' %}">
+                        Iniciar sesión
+                    </a>
+
+                    <a href="{% url 'cuentas:registro' %}">
+                        Crear cuenta
+                    </a>
+                {% endif %}
             </nav>
         </div>
     </header>
 
-    <main class="contenedor contenido">
-        {% block content %}
-        {% endblock %}
-    </main>
+<main class="contenedor contenido">
+    {% if messages %}
+        <div class="avisos" aria-live="polite">
+            {% for message in messages %}
+                <p class="aviso {{ message.tags }}">
+                    {{ message }}
+                </p>
+            {% endfor %}
+        </div>
+    {% endif %}
+
+    {% block content %}
+    {% endblock %}
+</main>
 
     <footer class="pie">
         <div class="contenedor">

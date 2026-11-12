@@ -1,0 +1,37 @@
+{% extends "catalogo/base.html" %}
+
+{% block title %}Iniciar sesión | Joyería{% endblock %}
+
+{% block content %}
+    <h1>Iniciar sesión</h1>
+
+    <p class="texto-secundario">
+        Accede con tu nombre de usuario y contraseña.
+        Crear una cuenta no es obligatorio para comprar.
+    </p>
+
+    <form method="post" action="{% url 'cuentas:login' %}">
+        {% csrf_token %}
+
+        {{ form.as_p }}
+
+        <input type="hidden" name="next" value="{{ next }}">
+
+        <button type="submit">
+            Iniciar sesión
+        </button>
+    </form>
+
+    <p>
+        ¿No tienes cuenta?
+        <a href="{% url 'cuentas:registro' %}">
+            Crear cuenta
+        </a>
+    </p>
+
+    <p>
+        <a href="{% url 'catalogo:catalogo' %}">
+            Continuar como invitado
+        </a>
+    </p>
+{% endblock %}

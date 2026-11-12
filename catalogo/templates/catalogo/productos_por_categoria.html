@@ -25,7 +25,7 @@
 
     <div class="grilla">
         {% for producto in productos %}
-            {% include "catalogo/includes/tarjeta_producto.html" with producto=producto only %}
+            {% include "catalogo/includes/tarjeta_producto.html" with producto=producto csrf_token=csrf_token only %}
         {% empty %}
             {% if busqueda %}
                 <p>

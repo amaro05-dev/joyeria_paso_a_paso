@@ -1,0 +1,125 @@
+{% extends "catalogo/base.html" %}
+
+{% block title %}Mi carrito | Joyería{% endblock %}
+
+{% block content %}
+    <h1>Mi carrito</h1>
+
+    {% if items %}
+        <p class="texto-secundario">
+            Puedes comprar como invitado o con tu cuenta.
+            Los productos no se reservan al agregarlos al carrito.
+        </p>
+
+        <div class="tabla-carrito-contenedor">
+            <table class="tabla-carrito">
+                <thead>
+                    <tr>
+                        <th scope="col">Producto</th>
+                        <th scope="col">Precio unitario</th>
+                        <th scope="col">Cantidad</th>
+                        <th scope="col">Subtotal</th>
+                        <th scope="col">Acciones</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for item in items %}
+                        <tr>
+                            <td>
+                                <a href="{% url 'catalogo:detalle_producto' item.producto.pk %}">
+                                    {{ item.producto.nombre }}
+                                </a>
+                            </td>
+
+                            <td>
+                                ${{ item.producto.precio }}
+                            </td>
+
+                            <td>
+                                <form
+                                    class="formulario-cantidad"
+                                    method="post"
+                                    action="{% url 'carrito:actualizar' item.producto.pk %}"
+                                >
+                                    {% csrf_token %}
+
+                                    <label
+                                        class="solo-lectores"
+                                        for="cantidad-{{ item.producto.pk }}"
+                                    >
+                                        Cantidad de {{ item.producto.nombre }}
+                                    </label>
+
+                                    <input
+                                        id="cantidad-{{ item.producto.pk }}"
+                                        type="number"
+                                        name="cantidad"
+                                        min="1"
+                                        max="{{ item.producto.stock }}"
+                                        value="{{ item.cantidad }}"
+                                        required
+                                    >
+
+                                    <button type="submit">
+                                        Actualizar
+                                    </button>
+                                </form>
+                            </td>
+
+                            <td>
+                                ${{ item.subtotal }}
+                            </td>
+
+                            <td>
+                                <form
+                                    method="post"
+                                    action="{% url 'carrito:eliminar' item.producto.pk %}"
+                                >
+                                    {% csrf_token %}
+
+                                    <button type="submit">
+                                        Eliminar
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <section class="resumen-carrito" aria-label="Resumen del carrito">
+            <p>Unidades: {{ total_unidades }}</p>
+
+            <p class="precio">
+                Total de productos: ${{ total }}
+            </p>
+
+            <p class="texto-secundario">
+                La compra y el pago estarán disponibles
+                en una próxima etapa.
+            </p>
+        </section>
+
+        <div class="acciones-carrito">
+            <a href="{% url 'catalogo:catalogo' %}">
+                Seguir comprando
+            </a>
+
+            <form method="post" action="{% url 'carrito:vaciar' %}">
+                {% csrf_token %}
+
+                <button type="submit">
+                    Vaciar carrito
+                </button>
+            </form>
+        </div>
+    {% else %}
+        <p>Tu carrito está vacío.</p>
+
+        <a href="{% url 'catalogo:catalogo' %}">
+            Explorar productos
+        </a>
+    {% endif %}
+{% endblock %}
