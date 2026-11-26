@@ -1,0 +1,54 @@
+{% extends "catalogo/base.html" %}
+
+{% block title %}Confirmar pedido | Joyería{% endblock %}
+
+{% block content %}
+    <h1>Confirmar pedido</h1>
+
+    <p class="texto-secundario">
+        Puedes comprar como invitado o con tu cuenta.
+        Aún no se realiza ningún pago en esta etapa.
+    </p>
+
+    <div class="tabla-carrito-contenedor">
+        <table class="tabla-carrito">
+            <thead>
+                <tr>
+                    <th scope="col">Producto</th>
+                    <th scope="col">Precio unitario</th>
+                    <th scope="col">Cantidad</th>
+                    <th scope="col">Subtotal</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in items %}
+                    <tr>
+                        <td>{{ item.producto.nombre }}</td>
+                        <td>${{ item.producto.precio }}</td>
+                        <td>{{ item.cantidad }}</td>
+                        <td>${{ item.subtotal }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <section class="resumen-carrito" aria-label="Resumen del pedido">
+        <p>Unidades: {{ total_unidades }}</p>
+        <p class="precio">Total de productos: ${{ total }}</p>
+    </section>
+
+    <h2>Datos del comprador y despacho</h2>
+
+    <form method="post" action="{% url 'carrito:checkout' %}">
+        {% csrf_token %}
+
+        {{ formulario.as_p }}
+
+        <button type="submit">Confirmar pedido</button>
+    </form>
+
+    <p>
+        <a href="{% url 'carrito:detalle' %}">Volver al carrito</a>
+    </p>
+{% endblock %}

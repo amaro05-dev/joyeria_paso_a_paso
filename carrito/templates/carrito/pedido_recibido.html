@@ -1,0 +1,61 @@
+{% extends "catalogo/base.html" %}
+
+{% block title %}Pedido recibido | Joyería{% endblock %}
+
+{% block content %}
+    <h1>Pedido #{{ pedido.pk }} recibido</h1>
+
+    <p>
+        Estado: {{ pedido.get_estado_display }}.
+        El pago todavía no está disponible en la aplicación,
+        por lo que este pedido queda pendiente.
+    </p>
+
+    <h2>Comprador</h2>
+    <p>
+        {{ pedido.nombre_comprador }}<br>
+        {{ pedido.email }}<br>
+        {{ pedido.telefono }}
+    </p>
+
+    <h2>Despacho a sucursal</h2>
+    <p>
+        {{ pedido.get_empresa_envio_display }}<br>
+        {{ pedido.sucursal_envio }}, {{ pedido.comuna }},
+        {{ pedido.region }}
+    </p>
+
+    {% if pedido.observaciones %}
+        <h2>Observaciones</h2>
+        <p>{{ pedido.observaciones|linebreaksbr }}</p>
+    {% endif %}
+
+    <h2>Productos</h2>
+
+    <div class="tabla-carrito-contenedor">
+        <table class="tabla-carrito">
+            <thead>
+                <tr>
+                    <th scope="col">Producto</th>
+                    <th scope="col">Precio unitario</th>
+                    <th scope="col">Cantidad</th>
+                    <th scope="col">Subtotal</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for detalle in detalles %}
+                    <tr>
+                        <td>{{ detalle.nombre_producto }}</td>
+                        <td>${{ detalle.precio_unitario }}</td>
+                        <td>{{ detalle.cantidad }}</td>
+                        <td>${{ detalle.subtotal }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <p class="precio">Total de productos: ${{ total }}</p>
+
+    <a href="{% url 'catalogo:catalogo' %}">Volver al catálogo</a>
+{% endblock %}

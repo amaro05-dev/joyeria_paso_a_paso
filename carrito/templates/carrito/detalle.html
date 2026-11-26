@@ -6,9 +6,10 @@
     <h1>Mi carrito</h1>
 
     {% if items %}
-        <p class="texto-secundario">
-            Puedes comprar como invitado o con tu cuenta.
-            Los productos no se reservan al agregarlos al carrito.
+        <p>
+            <a href="{% url 'carrito:checkout' %}">
+                Continuar con la compra
+            </a>
         </p>
 
         <div class="tabla-carrito-contenedor">

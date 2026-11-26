@@ -1,10 +1,12 @@
 from decimal import Decimal
+from uuid import UUID
+
 
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 from django.urls import reverse
 
-from catalogo.models import Categoria, Producto
+from catalogo.models import Categoria, Producto,Pedido
 
 
 class CarritoTests(TestCase):
@@ -438,3 +440,242 @@ class CarritoTests(TestCase):
             cliente_con_csrf.session.get("carrito", {}),
             {},
         )
+
+
+class CheckoutViewTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.categoria = Categoria.objects.create(
+            nombre="Anillos checkout vista",
+            activa=True,
+        )
+
+        cls.producto = Producto.objects.create(
+            categoria=cls.categoria,
+            nombre="Anillo de plata",
+            precio=Decimal("12000.00"),
+            stock=10,
+            activo=True,
+        )
+
+        cls.usuario = get_user_model().objects.create_user(
+            username="cliente_vista",
+            email="cliente@example.com",
+            password="ClaveSegura-2026!",
+        )
+
+        cls.otro_usuario = get_user_model().objects.create_user(
+            username="otro_cliente",
+            email="otro@example.com",
+            password="ClaveSegura-2026!",
+        )
+
+    def setUp(self):
+        self.url_checkout = reverse("carrito:checkout")
+
+        self.datos = {
+            "nombre_comprador": "Cliente de prueba",
+            "email": "comprador@example.com",
+            "telefono": "+56912345678",
+            "empresa_envio": Pedido.EmpresaEnvio.STARKEN,
+            "region": "Región Metropolitana",
+            "comuna": "Santiago",
+            "sucursal_envio": "Sucursal de prueba",
+            "observaciones": "",
+        }
+
+    def poner_carrito(self, cantidad=2):
+        sesion = self.client.session
+        sesion["carrito"] = {str(self.producto.pk): cantidad}
+        sesion.save()
+
+    def crear_pedido_directo(self, **cambios):
+        datos = {
+            "nombre_comprador": "Otra persona",
+            "email": "otra@example.com",
+            "telefono": "+56900000000",
+            "empresa_envio": Pedido.EmpresaEnvio.STARKEN,
+            "region": "Región Metropolitana",
+            "comuna": "Santiago",
+            "sucursal_envio": "Sucursal",
+        }
+        datos.update(cambios)
+        return Pedido.objects.create(**datos)
+
+    def test_checkout_con_carrito_vacio_redirige_al_carrito(self):
+        respuesta = self.client.get(self.url_checkout)
+
+        self.assertRedirects(respuesta, reverse("carrito:detalle"))
+
+    def test_get_muestra_formulario_y_conserva_clave(self):
+        self.poner_carrito()
+
+        respuesta = self.client.get(self.url_checkout)
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertTemplateUsed(respuesta, "carrito/checkout.html")
+
+        clave = self.client.session["checkout_clave"]
+        UUID(clave)
+
+        self.client.get(self.url_checkout)
+
+        self.assertEqual(self.client.session["checkout_clave"], clave)
+
+    def test_invitado_confirma_pedido(self):
+        self.poner_carrito(2)
+        self.client.get(self.url_checkout)
+
+        respuesta = self.client.post(self.url_checkout, self.datos)
+
+        pedido = Pedido.objects.get()
+
+        self.assertRedirects(
+            respuesta,
+            reverse("carrito:pedido_recibido", args=[pedido.pk]),
+        )
+
+        self.producto.refresh_from_db()
+
+        self.assertIsNone(pedido.usuario_id)
+        self.assertEqual(self.producto.stock, 8)
+        self.assertEqual(self.client.session.get("carrito"), {})
+        self.assertIn(pedido.pk, self.client.session["pedidos_propios"])
+        self.assertNotIn("checkout_clave", self.client.session)
+
+    def test_datos_invalidos_no_crean_pedido(self):
+        self.poner_carrito(2)
+
+        datos = {**self.datos, "email": "correo-invalido"}
+
+        respuesta = self.client.post(self.url_checkout, datos)
+
+        self.producto.refresh_from_db()
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIn("email", respuesta.context["formulario"].errors)
+        self.assertEqual(Pedido.objects.count(), 0)
+        self.assertEqual(self.producto.stock, 10)
+        self.assertEqual(
+            self.client.session["carrito"],
+            {str(self.producto.pk): 2},
+        )
+
+    def test_usuario_autenticado_queda_asociado(self):
+        self.client.force_login(self.usuario)
+        self.poner_carrito(1)
+
+        self.client.post(self.url_checkout, self.datos)
+
+        pedido = Pedido.objects.get()
+
+        self.assertEqual(pedido.usuario_id, self.usuario.pk)
+
+    def test_ignora_campos_manipulados(self):
+        self.poner_carrito(1)
+        self.client.get(self.url_checkout)
+        clave = self.client.session["checkout_clave"]
+
+        datos = {
+            **self.datos,
+            "usuario": self.otro_usuario.pk,
+            "estado": Pedido.Estado.ENVIADO,
+            "precio_unitario": "1.00",
+            "clave_checkout": "00000000-0000-0000-0000-000000000000",
+        }
+
+        self.client.post(self.url_checkout, datos)
+
+        pedido = Pedido.objects.get()
+        detalle = pedido.detalles.get()
+
+        self.assertIsNone(pedido.usuario_id)
+        self.assertEqual(pedido.estado, Pedido.Estado.PENDIENTE)
+        self.assertEqual(str(pedido.clave_checkout), clave)
+        self.assertEqual(detalle.precio_unitario, Decimal("12000.00"))
+
+    def test_reenvio_con_misma_clave_no_duplica_pedido(self):
+        self.poner_carrito(2)
+        self.client.get(self.url_checkout)
+        clave = self.client.session["checkout_clave"]
+
+        self.client.post(self.url_checkout, self.datos)
+        pedido = Pedido.objects.get()
+
+        sesion = self.client.session
+        sesion["checkout_clave"] = clave
+        sesion["carrito"] = {str(self.producto.pk): 2}
+        sesion.save()
+
+        respuesta = self.client.post(self.url_checkout, self.datos)
+
+        self.producto.refresh_from_db()
+
+        self.assertRedirects(
+            respuesta,
+            reverse("carrito:pedido_recibido", args=[pedido.pk]),
+        )
+        self.assertEqual(Pedido.objects.count(), 1)
+        self.assertEqual(self.producto.stock, 8)
+
+    def test_cambio_de_stock_antes_de_confirmar_no_crea_pedido(self):
+        self.poner_carrito(3)
+        self.client.get(self.url_checkout)
+
+        self.producto.stock = 1
+        self.producto.save(update_fields=["stock"])
+
+        respuesta = self.client.post(self.url_checkout, self.datos)
+
+        self.assertRedirects(respuesta, reverse("carrito:detalle"))
+        self.assertEqual(Pedido.objects.count(), 0)
+
+    def test_pedido_recibido_para_invitado_propietario(self):
+        self.poner_carrito(2)
+        self.client.post(self.url_checkout, self.datos)
+        pedido = Pedido.objects.get()
+
+        respuesta = self.client.get(
+            reverse("carrito:pedido_recibido", args=[pedido.pk])
+        )
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, f"#{pedido.pk}")
+        self.assertEqual(respuesta.context["total"], Decimal("24000.00"))
+
+    def test_pedido_recibido_rechaza_otro_cliente(self):
+        pedido = self.crear_pedido_directo()
+
+        respuesta = Client().get(
+            reverse("carrito:pedido_recibido", args=[pedido.pk])
+        )
+
+        self.assertEqual(respuesta.status_code, 404)
+
+    def test_pedido_recibido_para_usuario_dueno(self):
+        pedido = self.crear_pedido_directo(usuario=self.usuario)
+        self.client.force_login(self.usuario)
+
+        respuesta = self.client.get(
+            reverse("carrito:pedido_recibido", args=[pedido.pk])
+        )
+
+        self.assertEqual(respuesta.status_code, 200)
+
+    def test_pedido_recibido_rechaza_otro_usuario(self):
+        pedido = self.crear_pedido_directo(usuario=self.usuario)
+        self.client.force_login(self.otro_usuario)
+
+        respuesta = self.client.get(
+            reverse("carrito:pedido_recibido", args=[pedido.pk])
+        )
+
+        self.assertEqual(respuesta.status_code, 404)
+
+    def test_confirmacion_sin_token_csrf_es_rechazada(self):
+        cliente = Client(enforce_csrf_checks=True)
+
+        respuesta = cliente.post(self.url_checkout, self.datos)
+
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertEqual(Pedido.objects.count(), 0)

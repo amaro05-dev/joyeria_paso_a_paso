@@ -1,15 +1,25 @@
 from decimal import Decimal
+from uuid import uuid4
 
 from django.contrib import messages
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import (
+    require_GET,
+    require_http_methods,
+    require_POST,
+)
 
-from catalogo.models import Producto
+from catalogo.forms import PedidoCheckoutForm
+from catalogo.models import Pedido, Producto
+from catalogo.services import ErrorCheckout, confirmar_checkout
 
 from .forms import CantidadForm
 
 
 CLAVE_CARRITO = "carrito"
+CLAVE_CHECKOUT = "checkout_clave"
+CLAVE_PEDIDOS_PROPIOS = "pedidos_propios"
 
 
 def obtener_carrito(request):
@@ -194,3 +204,144 @@ def vaciar(request):
 
     return redirect("carrito:detalle")
 # Create your views here.
+
+
+def construir_resumen(carrito):
+    productos = Producto.objects.filter(
+        pk__in=carrito.keys(),
+        activo=True,
+        categoria__activa=True,
+    ).select_related("categoria").order_by("nombre", "pk")
+
+    carrito_ajustado = {}
+    items = []
+    total = Decimal("0.00")
+    total_unidades = 0
+
+    for producto in productos:
+        cantidad = min(carrito[str(producto.pk)], producto.stock)
+
+        if cantidad < 1:
+            continue
+
+        subtotal = producto.precio * cantidad
+        carrito_ajustado[str(producto.pk)] = cantidad
+
+        items.append({
+            "producto": producto,
+            "cantidad": cantidad,
+            "subtotal": subtotal,
+        })
+
+        total += subtotal
+        total_unidades += cantidad
+
+    return items, total, total_unidades, carrito_ajustado
+
+
+@require_http_methods(["GET", "POST"])
+def checkout(request):
+    carrito = obtener_carrito(request)
+
+    items, total, total_unidades, carrito_ajustado = construir_resumen(
+        carrito
+    )
+
+    if carrito_ajustado != carrito:
+        guardar_carrito(request, carrito_ajustado)
+
+        messages.warning(
+            request,
+            "Actualizamos tu carrito por cambios de stock "
+            "o disponibilidad. Revísalo antes de continuar.",
+        )
+
+        return redirect("carrito:detalle")
+
+    if not items:
+        messages.error(request, "Tu carrito está vacío.")
+        return redirect("carrito:detalle")
+
+    if CLAVE_CHECKOUT not in request.session:
+        request.session[CLAVE_CHECKOUT] = str(uuid4())
+
+    if request.method == "POST":
+        formulario = PedidoCheckoutForm(request.POST)
+
+        if formulario.is_valid():
+            usuario = request.user if request.user.is_authenticated else None
+
+            try:
+                pedido = confirmar_checkout(
+                    clave_checkout=request.session[CLAVE_CHECKOUT],
+                    carrito=carrito_ajustado,
+                    datos=request.POST,
+                    usuario=usuario,
+                )
+            except ErrorCheckout as error:
+                messages.error(request, str(error))
+                return redirect("carrito:detalle")
+
+            propios = request.session.get(CLAVE_PEDIDOS_PROPIOS, [])
+
+            if pedido.pk not in propios:
+                propios.append(pedido.pk)
+
+            request.session[CLAVE_PEDIDOS_PROPIOS] = propios[-20:]
+            request.session.pop(CLAVE_CHECKOUT, None)
+            guardar_carrito(request, {})
+
+            messages.success(request, "Recibimos tu pedido.")
+
+            return redirect("carrito:pedido_recibido", pk=pedido.pk)
+    else:
+        initial = {}
+
+        if request.user.is_authenticated:
+            initial = {
+                "nombre_comprador": request.user.get_full_name(),
+                "email": request.user.email,
+            }
+
+        formulario = PedidoCheckoutForm(initial=initial)
+
+    return render(
+        request,
+        "carrito/checkout.html",
+        {
+            "items": items,
+            "total": total,
+            "total_unidades": total_unidades,
+            "formulario": formulario,
+        },
+    )
+
+
+@require_GET
+def pedido_recibido(request, pk):
+    pedido = get_object_or_404(
+        Pedido.objects.prefetch_related("detalles"),
+        pk=pk,
+    )
+
+    es_propio_en_sesion = pk in request.session.get(
+        CLAVE_PEDIDOS_PROPIOS,
+        [],
+    )
+    es_del_usuario = (
+        request.user.is_authenticated
+        and pedido.usuario_id == request.user.pk
+    )
+
+    if not (es_propio_en_sesion or es_del_usuario):
+        raise Http404("Pedido no encontrado.")
+
+    return render(
+        request,
+        "carrito/pedido_recibido.html",
+        {
+            "pedido": pedido,
+            "detalles": pedido.detalles.all(),
+            "total": pedido.total,
+        },
+    )

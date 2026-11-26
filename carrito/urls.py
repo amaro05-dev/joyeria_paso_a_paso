@@ -11,4 +11,10 @@ urlpatterns = [
     path("actualizar/<int:pk>/", views.actualizar, name="actualizar"),
     path("eliminar/<int:pk>/", views.eliminar, name="eliminar"),
     path("vaciar/", views.vaciar, name="vaciar"),
+    path("checkout/", views.checkout, name="checkout"),
+    path(
+        "pedido/<int:pk>/recibido/",
+        views.pedido_recibido,
+        name="pedido_recibido",
+    ),
 ]
