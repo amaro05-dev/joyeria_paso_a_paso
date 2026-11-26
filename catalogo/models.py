@@ -4,6 +4,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models, transaction
+from django.db.models import F
 
 class Categoria(models.Model):
     nombre = models.CharField(max_length=100)
@@ -37,6 +38,7 @@ class Producto(models.Model):
 class Pedido(models.Model):
     class Estado(models.TextChoices):
         PENDIENTE = "pendiente", "Pendiente"
+        PAGADO = "pagado", "Pagado"
         EN_PREPARACION = "en_preparacion", "En preparación"
         ENVIADO = "enviado", "Enviado"
         CANCELADO = "cancelado", "Cancelado"
@@ -84,7 +86,8 @@ class Pedido(models.Model):
     actualizado = models.DateTimeField(auto_now=True)
 
     TRANSICIONES = {
-        Estado.PENDIENTE: {Estado.EN_PREPARACION},
+        Estado.PENDIENTE: {Estado.PAGADO, Estado.CANCELADO},
+        Estado.PAGADO: {Estado.EN_PREPARACION},
         Estado.EN_PREPARACION: {Estado.ENVIADO},
         Estado.ENVIADO: set(),
         Estado.CANCELADO: set(),
@@ -115,11 +118,20 @@ class Pedido(models.Model):
                     f"a «{nuevo_estado}»."
                 )
 
+            if nuevo_estado == self.Estado.CANCELADO:
+                for detalle in actual.detalles.order_by("producto_id"):
+                    Producto.objects.filter(pk=detalle.producto_id).update(
+                        stock=F("stock") + detalle.cantidad
+                    )
+
             actual.estado = nuevo_estado
             actual.save(update_fields=["estado", "actualizado"])
 
         self.estado = actual.estado
         self.actualizado = actual.actualizado
+
+    def cancelar(self):
+        self.cambiar_estado(self.Estado.CANCELADO)
 
 
     def __str__(self):
@@ -189,3 +201,67 @@ class DetallePedido(models.Model):
             f"{self.nombre_producto} x {self.cantidad} "
             f"- Pedido #{self.pedido_id}"
         )
+
+class Pago(models.Model):
+    class Estado(models.TextChoices):
+        INICIADO = "iniciado", "Iniciado"
+        APROBADO = "aprobado", "Aprobado"
+        RECHAZADO = "rechazado", "Rechazado"
+        ABORTADO = "abortado", "Abortado"
+        EXPIRADO = "expirado", "Expirado"
+
+    pedido = models.ForeignKey(
+        Pedido,
+        on_delete=models.PROTECT,
+        related_name="pagos",
+    )
+
+    buy_order = models.CharField(max_length=64, unique=True)
+    session_id = models.CharField(max_length=64)
+    token = models.CharField(
+        max_length=100,
+        unique=True,
+        null=True,
+        blank=True,
+    )
+
+    monto = models.PositiveIntegerField()
+
+    estado = models.CharField(
+        max_length=20,
+        choices=Estado.choices,
+        default=Estado.INICIADO,
+    )
+
+    codigo_respuesta = models.SmallIntegerField(null=True, blank=True)
+    codigo_autorizacion = models.CharField(max_length=20, blank=True)
+    ultimos_digitos = models.CharField(max_length=4, blank=True)
+    respuesta = models.JSONField(null=True, blank=True)
+
+    creado = models.DateTimeField(auto_now_add=True)
+    actualizado = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-creado", "-pk"]
+        verbose_name = "pago"
+        verbose_name_plural = "pagos"
+
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(monto__gte=1),
+                name="pago_monto_positivo",
+            ),
+            models.UniqueConstraint(
+                fields=["pedido"],
+                condition=models.Q(estado="iniciado"),
+                name="un_pago_iniciado_por_pedido",
+            ),
+            models.UniqueConstraint(
+                fields=["pedido"],
+                condition=models.Q(estado="aprobado"),
+                name="un_pago_aprobado_por_pedido",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Pago {self.buy_order} - Pedido #{self.pedido_id}"

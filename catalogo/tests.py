@@ -9,7 +9,7 @@ from django.test import TestCase
 from django.urls import reverse 
 from uuid import uuid4
 
-from .models import Categoria, DetallePedido, Pedido, Producto
+from .models import Categoria, DetallePedido, Pedido, Producto, Pago
 
 from unittest.mock import patch
 
@@ -1476,8 +1476,17 @@ class PedidoEstadoTests(TestCase):
             follow=True,
         )
 
-    def test_pendiente_pasa_a_en_preparacion(self):
+
+    def test_pendiente_pasa_a_pagado(self):
         pedido = self.crear_pedido()
+
+        pedido.cambiar_estado(Pedido.Estado.PAGADO)
+
+        pedido.refresh_from_db()
+        self.assertEqual(pedido.estado, Pedido.Estado.PAGADO)
+
+    def test_pagado_pasa_a_en_preparacion(self):
+        pedido = self.crear_pedido(Pedido.Estado.PAGADO)
 
         pedido.cambiar_estado(Pedido.Estado.EN_PREPARACION)
 
@@ -1513,17 +1522,39 @@ class PedidoEstadoTests(TestCase):
         with self.assertRaises(ValidationError):
             pedido.cambiar_estado(Pedido.Estado.PENDIENTE)
 
-    def test_cancelar_no_esta_disponible_todavia(self):
-        pedido = self.crear_pedido()
-
-        with self.assertRaises(ValidationError):
-            pedido.cambiar_estado(Pedido.Estado.CANCELADO)
 
     def test_rechaza_estado_desconocido(self):
         pedido = self.crear_pedido()
 
         with self.assertRaises(ValidationError):
             pedido.cambiar_estado("inexistente")
+
+
+    def crear_pedido_con_detalle(
+        self,
+        estado=Pedido.Estado.PENDIENTE,
+        cantidad=2,
+    ):
+        categoria = Categoria.objects.create(
+            nombre="Anillos cancelación",
+            activa=True,
+        )
+        producto = Producto.objects.create(
+            categoria=categoria,
+            nombre="Anillo de prueba",
+            precio=Decimal("10000.00"),
+            stock=8,
+            activo=True,
+        )
+        pedido = self.crear_pedido(estado)
+        DetallePedido.objects.create(
+            pedido=pedido,
+            producto=producto,
+            nombre_producto=producto.nombre,
+            precio_unitario=producto.precio,
+            cantidad=cantidad,
+        )
+        return pedido, producto
 
     def test_accion_del_admin_actualiza_estado(self):
         admin_user = get_user_model().objects.create_superuser(
@@ -1532,7 +1563,7 @@ class PedidoEstadoTests(TestCase):
             "ClaveSegura-2026!",
         )
         self.client.force_login(admin_user)
-        pedido = self.crear_pedido()
+        pedido = self.crear_pedido(Pedido.Estado.PAGADO)
 
         self.ejecutar_accion("marcar_en_preparacion", [pedido])
 
@@ -1567,9 +1598,166 @@ class PedidoEstadoTests(TestCase):
             Permission.objects.get(codename="view_pedido")
         )
         self.client.force_login(staff)
-        pedido = self.crear_pedido()
+        pedido = self.crear_pedido(Pedido.Estado.PAGADO)
 
         self.ejecutar_accion("marcar_en_preparacion", [pedido])
 
         pedido.refresh_from_db()
         self.assertEqual(pedido.estado, Pedido.Estado.PENDIENTE)
+
+
+    def test_cancelar_pendiente_devuelve_stock(self):
+        pedido, producto = self.crear_pedido_con_detalle(cantidad=2)
+
+        pedido.cancelar()
+
+        pedido.refresh_from_db()
+        producto.refresh_from_db()
+        self.assertEqual(pedido.estado, Pedido.Estado.CANCELADO)
+        self.assertEqual(producto.stock, 10)
+    def test_no_cancela_pedido_pagado(self):
+        pedido, producto = self.crear_pedido_con_detalle(
+            estado=Pedido.Estado.PAGADO,
+            cantidad=2,
+        )
+
+        with self.assertRaises(ValidationError):
+            pedido.cancelar()
+
+        producto.refresh_from_db()
+        self.assertEqual(producto.stock, 8)
+
+    def test_no_cancela_pedido_en_preparacion(self):
+        pedido, producto = self.crear_pedido_con_detalle(
+            estado=Pedido.Estado.EN_PREPARACION,
+            cantidad=2,
+        )
+
+        with self.assertRaises(ValidationError):
+            pedido.cancelar()
+
+        producto.refresh_from_db()
+        self.assertEqual(producto.stock, 8)
+
+    def test_cancelar_dos_veces_no_duplica_stock(self):
+        pedido, producto = self.crear_pedido_con_detalle(cantidad=2)
+        pedido.cancelar()
+
+        with self.assertRaises(ValidationError):
+            pedido.cancelar()
+
+        producto.refresh_from_db()
+        self.assertEqual(producto.stock, 10)
+
+    def test_no_cancela_pedido_enviado(self):
+        pedido, producto = self.crear_pedido_con_detalle(
+            estado=Pedido.Estado.ENVIADO,
+            cantidad=2,
+        )
+
+        with self.assertRaises(ValidationError):
+            pedido.cancelar()
+
+        producto.refresh_from_db()
+        self.assertEqual(producto.stock, 8)
+
+    def test_accion_del_admin_cancela_y_devuelve_stock(self):
+        admin_user = get_user_model().objects.create_superuser(
+            "admin_cancelar",
+            "admin3@example.com",
+            "ClaveSegura-2026!",
+        )
+        self.client.force_login(admin_user)
+        pedido, producto = self.crear_pedido_con_detalle(cantidad=2)
+
+        self.ejecutar_accion("marcar_cancelado", [pedido])
+
+        pedido.refresh_from_db()
+        producto.refresh_from_db()
+        self.assertEqual(pedido.estado, Pedido.Estado.CANCELADO)
+        self.assertEqual(producto.stock, 10)
+
+
+class PagoModelTests(TestCase):
+    def crear_pedido(self):
+        return Pedido.objects.create(
+            nombre_comprador="Cliente de prueba",
+            email="cliente@example.com",
+            telefono="+56912345678",
+            empresa_envio=Pedido.EmpresaEnvio.STARKEN,
+            region="Región Metropolitana",
+            comuna="Santiago",
+            sucursal_envio="Sucursal de prueba",
+        )
+
+    def crear_pago(self, pedido, buy_order="OC-1", **cambios):
+        datos = {
+            "pedido": pedido,
+            "buy_order": buy_order,
+            "session_id": f"sesion-{buy_order}",
+            "monto": 24990,
+        }
+        datos.update(cambios)
+        return Pago.objects.create(**datos)
+
+    def test_pago_nace_iniciado(self):
+        pago = self.crear_pago(self.crear_pedido())
+
+        self.assertEqual(pago.estado, Pago.Estado.INICIADO)
+        self.assertIsNone(pago.token)
+
+    def test_buy_order_es_unico(self):
+        pedido = self.crear_pedido()
+        self.crear_pago(pedido, "OC-1", estado=Pago.Estado.RECHAZADO)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.crear_pago(pedido, "OC-1", estado=Pago.Estado.RECHAZADO)
+
+    def test_no_permite_dos_pagos_iniciados_por_pedido(self):
+        pedido = self.crear_pedido()
+        self.crear_pago(pedido, "OC-1")
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.crear_pago(pedido, "OC-2")
+
+    def test_permite_nuevo_intento_tras_pago_rechazado(self):
+        pedido = self.crear_pedido()
+        self.crear_pago(pedido, "OC-1", estado=Pago.Estado.RECHAZADO)
+
+        self.crear_pago(pedido, "OC-2")
+
+        self.assertEqual(pedido.pagos.count(), 2)
+
+    def test_no_permite_dos_pagos_aprobados_por_pedido(self):
+        pedido = self.crear_pedido()
+        self.crear_pago(pedido, "OC-1", estado=Pago.Estado.APROBADO)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.crear_pago(
+                    pedido,
+                    "OC-2",
+                    estado=Pago.Estado.APROBADO,
+                )
+
+    def test_rechaza_monto_cero(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.crear_pago(self.crear_pedido(), monto=0)
+
+    def test_varios_pagos_pueden_tener_token_vacio(self):
+        pedido = self.crear_pedido()
+
+        self.crear_pago(pedido, "OC-1", estado=Pago.Estado.EXPIRADO)
+        self.crear_pago(pedido, "OC-2", estado=Pago.Estado.ABORTADO)
+
+        self.assertEqual(pedido.pagos.filter(token__isnull=True).count(), 2)
+
+    def test_no_se_puede_borrar_pedido_con_pagos(self):
+        pedido = self.crear_pedido()
+        self.crear_pago(pedido)
+
+        with self.assertRaises(ProtectedError):
+            pedido.delete()

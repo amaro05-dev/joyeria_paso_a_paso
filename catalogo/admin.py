@@ -1,7 +1,6 @@
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
-
-from .models import Categoria, DetallePedido, Pedido, Producto
+from .models import Categoria, DetallePedido, Pago, Pedido, Producto
 
 
 @admin.register(Categoria)
@@ -146,7 +145,7 @@ class PedidoAdmin(admin.ModelAdmin):
     inlines = [DetallePedidoInline]
 
 
-    actions = ["marcar_en_preparacion", "marcar_enviado"]
+    actions = ["marcar_en_preparacion", "marcar_enviado","marcar_cancelado",]
 
     def has_gestionar_permission(self, request):
         return request.user.has_perm("catalogo.change_pedido")
@@ -200,6 +199,43 @@ class PedidoAdmin(admin.ModelAdmin):
             queryset,
             Pedido.Estado.ENVIADO,
         )
+
+
+    @admin.action(
+        description="Cancelar pedido y devolver stock",
+        permissions=["gestionar"],
+    )
+    def marcar_cancelado(self, request, queryset):
+        self._cambiar_estado_masivo(
+            request,
+            queryset,
+            Pedido.Estado.CANCELADO,
+        )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+@admin.register(Pago)
+class PagoAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "pedido",
+        "buy_order",
+        "monto",
+        "estado",
+        "codigo_respuesta",
+        "creado",
+    )
+    list_filter = ("estado", "creado")
+    search_fields = ("=pedido__id", "buy_order", "token")
+    list_select_related = ("pedido",)
+    readonly_fields = [campo.name for campo in Pago._meta.fields]
 
     def has_add_permission(self, request):
         return False
