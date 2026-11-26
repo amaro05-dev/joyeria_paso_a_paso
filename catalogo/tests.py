@@ -1,12 +1,22 @@
 from decimal import Decimal
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase
 from django.urls import reverse 
+from uuid import uuid4
 
-from .models import Categoria, Producto
+from .models import Categoria, DetallePedido, Pedido, Producto
+
+from unittest.mock import patch
+
+from .services import (
+    ErrorCheckout,
+    confirmar_checkout,
+    crear_pedido_desde_carrito,
+)
 
 
 
@@ -700,3 +710,744 @@ class CatalogoStockPaginacionTests(TestCase):
             self.sin_stock.nombre,
         )
 
+class PedidoModelTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.categoria = Categoria.objects.create(
+            nombre="Anillos",
+            activa=True,
+        )
+
+        cls.producto = Producto.objects.create(
+            categoria=cls.categoria,
+            nombre="Anillo de plata",
+            precio=Decimal("12000.00"),
+            stock=10,
+            activo=True,
+        )
+
+        cls.otro_producto = Producto.objects.create(
+            categoria=cls.categoria,
+            nombre="Anillo sencillo",
+            precio=Decimal("8500.00"),
+            stock=10,
+            activo=True,
+        )
+
+        cls.usuario = get_user_model().objects.create_user(
+            username="cliente_pedidos",
+            email="cliente@example.com",
+            password=None,
+        )
+
+    def crear_pedido(self, **cambios):
+        datos = {
+            "nombre_comprador": "Cliente de prueba",
+            "email": "comprador@example.com",
+            "telefono": "+56912345678",
+            "empresa_envio": Pedido.EmpresaEnvio.STARKEN,
+            "region": "Región Metropolitana",
+            "comuna": "Santiago",
+            "sucursal_envio": "Sucursal de prueba",
+        }
+
+        datos.update(cambios)
+
+        return Pedido.objects.create(**datos)
+
+    def crear_detalle(self, pedido, producto=None, **cambios):
+        if producto is None:
+            producto = self.producto
+
+        datos = {
+            "pedido": pedido,
+            "producto": producto,
+            "nombre_producto": producto.nombre,
+            "precio_unitario": producto.precio,
+            "cantidad": 2,
+        }
+
+        datos.update(cambios)
+
+        return DetallePedido.objects.create(**datos)
+
+    def test_pedido_invitado_no_requiere_usuario(self):
+        pedido = self.crear_pedido()
+
+        pedido.refresh_from_db()
+
+        self.assertIsNone(pedido.usuario_id)
+        self.assertEqual(
+            pedido.nombre_comprador,
+            "Cliente de prueba",
+        )
+        self.assertEqual(
+            pedido.email,
+            "comprador@example.com",
+        )
+
+    def test_pedido_puede_asociarse_a_usuario(self):
+        pedido = self.crear_pedido(usuario=self.usuario)
+
+        self.assertEqual(
+            pedido.usuario_id,
+            self.usuario.pk,
+        )
+        self.assertTrue(
+            self.usuario.pedidos.filter(pk=pedido.pk).exists()
+        )
+
+    def test_pedido_nace_en_estado_pendiente(self):
+        pedido = self.crear_pedido()
+
+        self.assertEqual(
+            pedido.estado,
+            Pedido.Estado.PENDIENTE,
+        )
+
+    def test_pedido_guarda_fechas(self):
+        pedido = self.crear_pedido()
+
+        self.assertIsNotNone(pedido.creado)
+        self.assertIsNotNone(pedido.actualizado)
+
+    def test_eliminar_usuario_conserva_pedido_y_datos(self):
+        pedido = self.crear_pedido(usuario=self.usuario)
+        detalle = self.crear_detalle(pedido)
+
+        self.usuario.delete()
+
+        pedido.refresh_from_db()
+
+        self.assertIsNone(pedido.usuario_id)
+        self.assertEqual(
+            pedido.nombre_comprador,
+            "Cliente de prueba",
+        )
+        self.assertEqual(
+            pedido.email,
+            "comprador@example.com",
+        )
+        self.assertTrue(
+            DetallePedido.objects.filter(pk=detalle.pk).exists()
+        )
+
+    def test_cambiar_usuario_no_modifica_datos_del_comprador(self):
+        pedido = self.crear_pedido(usuario=self.usuario)
+
+        self.usuario.first_name = "Nombre nuevo"
+        self.usuario.email = "nuevo@example.com"
+        self.usuario.save(
+            update_fields=["first_name", "email"],
+        )
+
+        pedido.refresh_from_db()
+
+        self.assertEqual(
+            pedido.nombre_comprador,
+            "Cliente de prueba",
+        )
+        self.assertEqual(
+            pedido.email,
+            "comprador@example.com",
+        )
+
+    def test_total_sin_detalles_es_cero_decimal(self):
+        pedido = self.crear_pedido()
+
+        self.assertEqual(
+            pedido.total,
+            Decimal("0.00"),
+        )
+        self.assertIsInstance(pedido.total, Decimal)
+
+    def test_subtotal_utiliza_precio_guardado_y_cantidad(self):
+        pedido = self.crear_pedido()
+
+        detalle = self.crear_detalle(
+            pedido,
+            precio_unitario=Decimal("12345.67"),
+            cantidad=3,
+        )
+
+        self.assertEqual(
+            detalle.subtotal,
+            Decimal("37037.01"),
+        )
+
+    def test_total_suma_subtotales_del_pedido(self):
+        pedido = self.crear_pedido()
+
+        self.crear_detalle(
+            pedido,
+            cantidad=2,
+        )
+        self.crear_detalle(
+            pedido,
+            producto=self.otro_producto,
+            cantidad=3,
+        )
+
+        self.assertEqual(
+            pedido.total,
+            Decimal("49500.00"),
+        )
+
+    def test_total_no_incluye_detalles_de_otro_pedido(self):
+        pedido = self.crear_pedido()
+        otro_pedido = self.crear_pedido()
+
+        self.crear_detalle(pedido, cantidad=2)
+        self.crear_detalle(otro_pedido, cantidad=5)
+
+        self.assertEqual(
+            pedido.total,
+            Decimal("24000.00"),
+        )
+        self.assertEqual(
+            otro_pedido.total,
+            Decimal("60000.00"),
+        )
+
+    def test_cambiar_producto_conserva_nombre_y_precio_historicos(self):
+        pedido = self.crear_pedido()
+        detalle = self.crear_detalle(pedido, cantidad=2)
+
+        self.producto.nombre = "Nombre nuevo del catálogo"
+        self.producto.precio = Decimal("20000.00")
+        self.producto.save(
+            update_fields=["nombre", "precio"],
+        )
+
+        detalle.refresh_from_db()
+
+        self.assertEqual(
+            detalle.nombre_producto,
+            "Anillo de plata",
+        )
+        self.assertEqual(
+            detalle.precio_unitario,
+            Decimal("12000.00"),
+        )
+        self.assertEqual(
+            detalle.subtotal,
+            Decimal("24000.00"),
+        )
+        self.assertEqual(
+            pedido.total,
+            Decimal("24000.00"),
+        )
+
+    def test_no_se_puede_eliminar_producto_con_detalles(self):
+        pedido = self.crear_pedido()
+        detalle = self.crear_detalle(pedido)
+
+        with self.assertRaises(ProtectedError):
+            self.producto.delete()
+
+        self.assertTrue(
+            Producto.objects.filter(pk=self.producto.pk).exists()
+        )
+        self.assertTrue(
+            DetallePedido.objects.filter(pk=detalle.pk).exists()
+        )
+
+    def test_base_de_datos_rechaza_precio_unitario_negativo(self):
+        pedido = self.crear_pedido()
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.crear_detalle(
+                    pedido,
+                    precio_unitario=Decimal("-100.00"),
+                )
+
+        self.assertEqual(pedido.detalles.count(), 0)
+
+    def test_base_de_datos_rechaza_cantidad_cero(self):
+        pedido = self.crear_pedido()
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.crear_detalle(
+                    pedido,
+                    cantidad=0,
+                )
+
+        self.assertEqual(pedido.detalles.count(), 0)
+
+    def test_base_de_datos_rechaza_cantidad_negativa(self):
+        pedido = self.crear_pedido()
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.crear_detalle(
+                    pedido,
+                    cantidad=-1,
+                )
+
+        self.assertEqual(pedido.detalles.count(), 0)
+
+    def test_base_de_datos_rechaza_producto_repetido_en_pedido(self):
+        pedido = self.crear_pedido()
+        self.crear_detalle(pedido)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.crear_detalle(pedido)
+
+        self.assertEqual(pedido.detalles.count(), 1)
+
+    def test_mismo_producto_puede_estar_en_distintos_pedidos(self):
+        pedido = self.crear_pedido()
+        otro_pedido = self.crear_pedido()
+
+        self.crear_detalle(pedido)
+        self.crear_detalle(otro_pedido)
+
+        self.assertEqual(
+            DetallePedido.objects.filter(
+                producto=self.producto,
+            ).count(),
+            2,
+        )
+
+    def test_crear_detalle_no_descuenta_stock_automaticamente(self):
+        pedido = self.crear_pedido()
+        self.crear_detalle(pedido, cantidad=2)
+
+        self.producto.refresh_from_db()
+
+        self.assertEqual(self.producto.stock, 10)
+
+    def test_validacion_rechaza_email_invalido(self):
+        pedido = self.crear_pedido()
+
+        pedido.email = "correo-invalido"
+
+        with self.assertRaises(ValidationError) as error:
+            pedido.full_clean()
+
+        self.assertIn(
+            "email",
+            error.exception.message_dict,
+        )
+
+    def test_validacion_rechaza_empresa_envio_invalida(self):
+        pedido = self.crear_pedido()
+
+        pedido.empresa_envio = "empresa_inexistente"
+
+        with self.assertRaises(ValidationError) as error:
+            pedido.full_clean()
+
+        self.assertIn(
+            "empresa_envio",
+            error.exception.message_dict,
+        )
+
+    def test_validacion_exige_datos_del_comprador_y_despacho(self):
+        pedido = self.crear_pedido()
+
+        campos_obligatorios = [
+            "nombre_comprador",
+            "email",
+            "telefono",
+            "empresa_envio",
+            "region",
+            "comuna",
+            "sucursal_envio",
+        ]
+
+        for campo in campos_obligatorios:
+            with self.subTest(campo=campo):
+                valor_original = getattr(pedido, campo)
+                setattr(pedido, campo, "")
+
+                with self.assertRaises(ValidationError) as error:
+                    pedido.full_clean()
+
+                self.assertIn(
+                    campo,
+                    error.exception.message_dict,
+                )
+
+                setattr(pedido, campo, valor_original)
+
+
+class CrearPedidoServiceTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.categoria = Categoria.objects.create(
+            nombre="Anillos checkout",
+            activa=True,
+        )
+
+        cls.producto = Producto.objects.create(
+            categoria=cls.categoria,
+            nombre="Anillo de plata",
+            precio=Decimal("12000.00"),
+            stock=5,
+            activo=True,
+        )
+
+        cls.otro_producto = Producto.objects.create(
+            categoria=cls.categoria,
+            nombre="Anillo sencillo",
+            precio=Decimal("8500.00"),
+            stock=3,
+            activo=True,
+        )
+
+        cls.usuario = get_user_model().objects.create_user(
+            username="cliente_checkout",
+            email="cliente@example.com",
+            password=None,
+        )
+
+    def setUp(self):
+        self.datos = {
+            "nombre_comprador": "Cliente de prueba",
+            "email": "comprador@example.com",
+            "telefono": "+56912345678",
+            "empresa_envio": Pedido.EmpresaEnvio.STARKEN,
+            "region": "Región Metropolitana",
+            "comuna": "Santiago",
+            "sucursal_envio": "Sucursal de prueba",
+            "observaciones": "",
+        }
+
+        self.carrito = {
+            str(self.producto.pk): 2,
+        }
+
+    def test_crea_pedido_de_invitado_y_descuenta_stock(self):
+        pedido = crear_pedido_desde_carrito(
+            carrito=self.carrito,
+            datos=self.datos,
+        )
+
+        self.producto.refresh_from_db()
+        detalle = pedido.detalles.get()
+
+        self.assertIsNone(pedido.usuario_id)
+        self.assertEqual(
+            pedido.estado,
+            Pedido.Estado.PENDIENTE,
+        )
+        self.assertEqual(
+            pedido.email,
+            "comprador@example.com",
+        )
+        self.assertEqual(detalle.producto_id, self.producto.pk)
+        self.assertEqual(detalle.nombre_producto, "Anillo de plata")
+        self.assertEqual(
+            detalle.precio_unitario,
+            Decimal("12000.00"),
+        )
+        self.assertEqual(detalle.cantidad, 2)
+        self.assertEqual(pedido.total, Decimal("24000.00"))
+        self.assertEqual(self.producto.stock, 3)
+
+    def test_asocia_pedido_al_usuario_autenticado(self):
+        pedido = crear_pedido_desde_carrito(
+            carrito=self.carrito,
+            datos=self.datos,
+            usuario=self.usuario,
+        )
+
+        self.assertEqual(pedido.usuario_id, self.usuario.pk)
+
+    def test_utiliza_precio_actual_y_no_precio_enviado(self):
+        self.producto.precio = Decimal("13500.00")
+        self.producto.save(update_fields=["precio"])
+
+        datos = {
+            **self.datos,
+            "precio_unitario": "1.00",
+            "estado": Pedido.Estado.ENVIADO,
+            "usuario": self.usuario.pk,
+        }
+
+        pedido = crear_pedido_desde_carrito(
+            carrito=self.carrito,
+            datos=datos,
+        )
+
+        detalle = pedido.detalles.get()
+
+        self.assertEqual(
+            detalle.precio_unitario,
+            Decimal("13500.00"),
+        )
+        self.assertEqual(pedido.total, Decimal("27000.00"))
+        self.assertEqual(pedido.estado, Pedido.Estado.PENDIENTE)
+        self.assertIsNone(pedido.usuario_id)
+
+    def test_rechaza_carrito_vacio(self):
+        with self.assertRaises(ErrorCheckout):
+            crear_pedido_desde_carrito(
+                carrito={},
+                datos=self.datos,
+            )
+
+        self.assertEqual(Pedido.objects.count(), 0)
+        self.assertEqual(DetallePedido.objects.count(), 0)
+
+    def test_rechaza_stock_insuficiente_sin_crear_pedido(self):
+        carrito = {
+            str(self.producto.pk): 2,
+            str(self.otro_producto.pk): 4,
+        }
+
+        with self.assertRaises(ErrorCheckout):
+            crear_pedido_desde_carrito(
+                carrito=carrito,
+                datos=self.datos,
+            )
+
+        self.producto.refresh_from_db()
+        self.otro_producto.refresh_from_db()
+
+        self.assertEqual(Pedido.objects.count(), 0)
+        self.assertEqual(DetallePedido.objects.count(), 0)
+        self.assertEqual(self.producto.stock, 5)
+        self.assertEqual(self.otro_producto.stock, 3)
+
+    def test_rechaza_producto_inactivo(self):
+        self.producto.activo = False
+        self.producto.save(update_fields=["activo"])
+
+        with self.assertRaises(ErrorCheckout):
+            crear_pedido_desde_carrito(
+                carrito=self.carrito,
+                datos=self.datos,
+            )
+
+        self.producto.refresh_from_db()
+
+        self.assertEqual(Pedido.objects.count(), 0)
+        self.assertEqual(self.producto.stock, 5)
+
+    def test_rechaza_categoria_inactiva(self):
+        self.categoria.activa = False
+        self.categoria.save(update_fields=["activa"])
+
+        with self.assertRaises(ErrorCheckout):
+            crear_pedido_desde_carrito(
+                carrito=self.carrito,
+                datos=self.datos,
+            )
+
+        self.assertEqual(Pedido.objects.count(), 0)
+
+    def test_rechaza_producto_inexistente(self):
+        producto_id = self.otro_producto.pk
+        self.otro_producto.delete()
+
+        with self.assertRaises(ErrorCheckout):
+            crear_pedido_desde_carrito(
+                carrito={str(producto_id): 1},
+                datos=self.datos,
+            )
+
+        self.assertEqual(Pedido.objects.count(), 0)
+
+    def test_rechaza_cantidades_invalidas(self):
+        for cantidad in [0, -1, "2", 1.5, True, None]:
+            with self.subTest(cantidad=cantidad):
+                with self.assertRaises(ErrorCheckout):
+                    crear_pedido_desde_carrito(
+                        carrito={
+                            str(self.producto.pk): cantidad,
+                        },
+                        datos=self.datos,
+                    )
+
+                self.assertEqual(Pedido.objects.count(), 0)
+
+        self.producto.refresh_from_db()
+        self.assertEqual(self.producto.stock, 5)
+
+    def test_rechaza_datos_invalidos_sin_descontar_stock(self):
+        datos = {
+            **self.datos,
+            "email": "correo-invalido",
+        }
+
+        with self.assertRaises(ErrorCheckout):
+            crear_pedido_desde_carrito(
+                carrito=self.carrito,
+                datos=datos,
+            )
+
+        self.producto.refresh_from_db()
+
+        self.assertEqual(Pedido.objects.count(), 0)
+        self.assertEqual(self.producto.stock, 5)
+
+    def test_error_al_descontar_revierte_pedido_y_detalles(self):
+        with patch(
+            "catalogo.services.Producto.objects.filter",
+            side_effect=RuntimeError("Fallo simulado"),
+        ):
+            with self.assertRaises(RuntimeError):
+                crear_pedido_desde_carrito(
+                    carrito=self.carrito,
+                    datos=self.datos,
+                )
+
+        self.producto.refresh_from_db()
+
+        self.assertEqual(Pedido.objects.count(), 0)
+        self.assertEqual(DetallePedido.objects.count(), 0)
+        self.assertEqual(self.producto.stock, 5)
+
+    def test_no_modifica_el_diccionario_del_carrito(self):
+        carrito_original = self.carrito.copy()
+
+        crear_pedido_desde_carrito(
+            carrito=self.carrito,
+            datos=self.datos,
+        )
+
+        self.assertEqual(self.carrito, carrito_original)
+
+class CheckoutIdempotenciaTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.categoria = Categoria.objects.create(
+            nombre="Categoría checkout",
+            activa=True,
+        )
+
+        cls.producto = Producto.objects.create(
+            categoria=cls.categoria,
+            nombre="Anillo checkout",
+            precio=Decimal("12000.00"),
+            stock=10,
+            activo=True,
+        )
+
+    def setUp(self):
+        self.clave = uuid4()
+
+        self.carrito = {
+            str(self.producto.pk): 2,
+        }
+
+        self.datos = {
+            "nombre_comprador": "Cliente de prueba",
+            "email": "comprador@example.com",
+            "telefono": "+56912345678",
+            "empresa_envio": Pedido.EmpresaEnvio.STARKEN,
+            "region": "Región Metropolitana",
+            "comuna": "Santiago",
+            "sucursal_envio": "Sucursal de prueba",
+            "observaciones": "",
+        }
+
+    def test_repetir_clave_devuelve_el_mismo_pedido(self):
+        primer_pedido = confirmar_checkout(
+            clave_checkout=self.clave,
+            carrito=self.carrito,
+            datos=self.datos,
+        )
+
+        segundo_pedido = confirmar_checkout(
+            clave_checkout=self.clave,
+            carrito=self.carrito,
+            datos=self.datos,
+        )
+
+        self.producto.refresh_from_db()
+
+        self.assertEqual(
+            primer_pedido.pk,
+            segundo_pedido.pk,
+        )
+        self.assertEqual(Pedido.objects.count(), 1)
+        self.assertEqual(DetallePedido.objects.count(), 1)
+        self.assertEqual(self.producto.stock, 8)
+        self.assertEqual(
+            primer_pedido.clave_checkout,
+            self.clave,
+        )
+
+    def test_reenvio_recupera_pedido_aunque_carrito_este_vacio(self):
+        primer_pedido = confirmar_checkout(
+            clave_checkout=self.clave,
+            carrito=self.carrito,
+            datos=self.datos,
+        )
+
+        segundo_pedido = confirmar_checkout(
+            clave_checkout=self.clave,
+            carrito={},
+            datos=self.datos,
+        )
+
+        self.producto.refresh_from_db()
+
+        self.assertEqual(
+            primer_pedido.pk,
+            segundo_pedido.pk,
+        )
+        self.assertEqual(Pedido.objects.count(), 1)
+        self.assertEqual(self.producto.stock, 8)
+
+    def test_claves_distintas_permiten_compras_distintas(self):
+        primer_pedido = confirmar_checkout(
+            clave_checkout=self.clave,
+            carrito=self.carrito,
+            datos=self.datos,
+        )
+
+        segundo_pedido = confirmar_checkout(
+            clave_checkout=uuid4(),
+            carrito=self.carrito,
+            datos=self.datos,
+        )
+
+        self.producto.refresh_from_db()
+
+        self.assertNotEqual(
+            primer_pedido.pk,
+            segundo_pedido.pk,
+        )
+        self.assertEqual(Pedido.objects.count(), 2)
+        self.assertEqual(self.producto.stock, 6)
+
+    def test_clave_invalida_no_crea_pedido(self):
+        with self.assertRaises(ErrorCheckout):
+            confirmar_checkout(
+                clave_checkout="clave-invalida",
+                carrito=self.carrito,
+                datos=self.datos,
+            )
+
+        self.producto.refresh_from_db()
+
+        self.assertEqual(Pedido.objects.count(), 0)
+        self.assertEqual(self.producto.stock, 10)
+
+    def test_base_de_datos_rechaza_clave_repetida(self):
+        confirmar_checkout(
+            clave_checkout=self.clave,
+            carrito=self.carrito,
+            datos=self.datos,
+        )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                crear_pedido_desde_carrito(
+                    carrito=self.carrito,
+                    datos=self.datos,
+                    clave_checkout=self.clave,
+                )
+
+        self.producto.refresh_from_db()
+
+        self.assertEqual(Pedido.objects.count(), 1)
+        self.assertEqual(DetallePedido.objects.count(), 1)
+        self.assertEqual(self.producto.stock, 8)
