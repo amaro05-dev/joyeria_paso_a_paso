@@ -1,4 +1,5 @@
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.core.exceptions import ValidationError
 
 from .models import Categoria, DetallePedido, Pedido, Producto
 
@@ -143,6 +144,62 @@ class PedidoAdmin(admin.ModelAdmin):
     )
 
     inlines = [DetallePedidoInline]
+
+
+    actions = ["marcar_en_preparacion", "marcar_enviado"]
+
+    def has_gestionar_permission(self, request):
+        return request.user.has_perm("catalogo.change_pedido")
+
+    def _cambiar_estado_masivo(self, request, queryset, nuevo_estado):
+        cambiados = 0
+        omitidos = 0
+
+        for pedido in queryset:
+            try:
+                pedido.cambiar_estado(nuevo_estado)
+                cambiados += 1
+            except ValidationError:
+                omitidos += 1
+
+        etiqueta = Pedido.Estado(nuevo_estado).label
+
+        if cambiados:
+            self.message_user(
+                request,
+                f"{cambiados} pedido(s) actualizado(s) a «{etiqueta}».",
+                messages.SUCCESS,
+            )
+
+        if omitidos:
+            self.message_user(
+                request,
+                f"{omitidos} pedido(s) omitido(s): su estado actual "
+                f"no permite pasar a «{etiqueta}».",
+                messages.WARNING,
+            )
+
+    @admin.action(
+        description="Marcar como en preparación",
+        permissions=["gestionar"],
+    )
+    def marcar_en_preparacion(self, request, queryset):
+        self._cambiar_estado_masivo(
+            request,
+            queryset,
+            Pedido.Estado.EN_PREPARACION,
+        )
+
+    @admin.action(
+        description="Marcar como enviado",
+        permissions=["gestionar"],
+    )
+    def marcar_enviado(self, request, queryset):
+        self._cambiar_estado_masivo(
+            request,
+            queryset,
+            Pedido.Estado.ENVIADO,
+        )
 
     def has_add_permission(self, request):
         return False

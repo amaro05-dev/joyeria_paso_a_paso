@@ -1,0 +1,55 @@
+{% extends "catalogo/base.html" %}
+
+{% block title %}Mis pedidos | Joyería{% endblock %}
+
+{% block content %}
+    <h1>Mis pedidos</h1>
+
+    {% if pagina.object_list %}
+        <div class="tabla-carrito-contenedor">
+            <table class="tabla-carrito">
+                <thead>
+                    <tr>
+                        <th scope="col">Pedido</th>
+                        <th scope="col">Fecha</th>
+                        <th scope="col">Estado</th>
+                        <th scope="col">Total</th>
+                        <th scope="col">Detalle</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for pedido in pagina %}
+                        <tr>
+                            <td>#{{ pedido.pk }}</td>
+                            <td>{{ pedido.creado|date:"d/m/Y H:i" }}</td>
+                            <td>{{ pedido.get_estado_display }}</td>
+                            <td>${{ pedido.total }}</td>
+                            <td>
+                                <a href="{% url 'cuentas:detalle_pedido' pedido.pk %}">
+                                    Ver pedido
+                                </a>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        {% if pagina.has_other_pages %}
+            <nav class="paginacion" aria-label="Paginación de pedidos">
+                {% if pagina.has_previous %}
+                    <a href="?page={{ pagina.previous_page_number }}">Anterior</a>
+                {% endif %}
+
+                <span>Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
+
+                {% if pagina.has_next %}
+                    <a href="?page={{ pagina.next_page_number }}">Siguiente</a>
+                {% endif %}
+            </nav>
+        {% endif %}
+    {% else %}
+        <p>Todavía no tienes pedidos asociados a tu cuenta.</p>
+        <a href="{% url 'catalogo:catalogo' %}">Explorar productos</a>
+    {% endif %}
+{% endblock %}

@@ -26,6 +26,7 @@
                 </a>
 
                 {% if user.is_authenticated %}
+                    <a href="{% url 'cuentas:mis_pedidos' %}">Mis pedidos</a>
                     <span class="saludo-usuario">
                         Hola, {{ user.username }}
                     </span>

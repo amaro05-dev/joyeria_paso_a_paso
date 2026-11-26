@@ -1,9 +1,9 @@
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
-from django.db import models
-
+from django.db import models, transaction
 
 class Categoria(models.Model):
     nombre = models.CharField(max_length=100)
@@ -83,6 +83,13 @@ class Pedido(models.Model):
     creado = models.DateTimeField(auto_now_add=True)
     actualizado = models.DateTimeField(auto_now=True)
 
+    TRANSICIONES = {
+        Estado.PENDIENTE: {Estado.EN_PREPARACION},
+        Estado.EN_PREPARACION: {Estado.ENVIADO},
+        Estado.ENVIADO: set(),
+        Estado.CANCELADO: set(),
+    }
+
     class Meta:
         ordering = ["-creado", "-pk"]
         verbose_name = "pedido"
@@ -94,6 +101,26 @@ class Pedido(models.Model):
             (detalle.subtotal for detalle in self.detalles.all()),
             Decimal("0.00"),
         )
+
+    def puede_pasar_a(self, nuevo_estado):
+        return nuevo_estado in self.TRANSICIONES.get(self.estado, set())
+
+    def cambiar_estado(self, nuevo_estado):
+        with transaction.atomic():
+            actual = Pedido.objects.select_for_update().get(pk=self.pk)
+
+            if not actual.puede_pasar_a(nuevo_estado):
+                raise ValidationError(
+                    f"No se puede pasar de «{actual.get_estado_display()}» "
+                    f"a «{nuevo_estado}»."
+                )
+
+            actual.estado = nuevo_estado
+            actual.save(update_fields=["estado", "actualizado"])
+
+        self.estado = actual.estado
+        self.actualizado = actual.actualizado
+
 
     def __str__(self):
         return f"Pedido #{self.pk} - {self.nombre_comprador}"

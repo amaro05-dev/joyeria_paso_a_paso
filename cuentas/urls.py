@@ -24,4 +24,15 @@ urlpatterns = [
         auth_views.LogoutView.as_view(),
         name="logout",
     ),
+
+    path(
+        "pedidos/",
+        views.mis_pedidos,
+        name="mis_pedidos",
+    ),
+    path(
+        "pedidos/<int:pk>/",
+        views.detalle_pedido,
+        name="detalle_pedido",
+    ),
 ]

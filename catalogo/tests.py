@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
@@ -1451,3 +1452,124 @@ class CheckoutIdempotenciaTests(TestCase):
         self.assertEqual(Pedido.objects.count(), 1)
         self.assertEqual(DetallePedido.objects.count(), 1)
         self.assertEqual(self.producto.stock, 8)
+
+class PedidoEstadoTests(TestCase):
+    def crear_pedido(self, estado=Pedido.Estado.PENDIENTE):
+        return Pedido.objects.create(
+            nombre_comprador="Cliente de prueba",
+            email="cliente@example.com",
+            telefono="+56912345678",
+            empresa_envio=Pedido.EmpresaEnvio.STARKEN,
+            region="Región Metropolitana",
+            comuna="Santiago",
+            sucursal_envio="Sucursal de prueba",
+            estado=estado,
+        )
+
+    def ejecutar_accion(self, accion, pedidos):
+        return self.client.post(
+            reverse("admin:catalogo_pedido_changelist"),
+            {
+                "action": accion,
+                "_selected_action": [p.pk for p in pedidos],
+            },
+            follow=True,
+        )
+
+    def test_pendiente_pasa_a_en_preparacion(self):
+        pedido = self.crear_pedido()
+
+        pedido.cambiar_estado(Pedido.Estado.EN_PREPARACION)
+
+        pedido.refresh_from_db()
+        self.assertEqual(pedido.estado, Pedido.Estado.EN_PREPARACION)
+
+    def test_en_preparacion_pasa_a_enviado(self):
+        pedido = self.crear_pedido(Pedido.Estado.EN_PREPARACION)
+
+        pedido.cambiar_estado(Pedido.Estado.ENVIADO)
+
+        pedido.refresh_from_db()
+        self.assertEqual(pedido.estado, Pedido.Estado.ENVIADO)
+
+    def test_no_permite_saltar_estados(self):
+        pedido = self.crear_pedido()
+
+        with self.assertRaises(ValidationError):
+            pedido.cambiar_estado(Pedido.Estado.ENVIADO)
+
+        pedido.refresh_from_db()
+        self.assertEqual(pedido.estado, Pedido.Estado.PENDIENTE)
+
+    def test_enviado_es_estado_final(self):
+        pedido = self.crear_pedido(Pedido.Estado.ENVIADO)
+
+        with self.assertRaises(ValidationError):
+            pedido.cambiar_estado(Pedido.Estado.EN_PREPARACION)
+
+    def test_cancelado_es_estado_final(self):
+        pedido = self.crear_pedido(Pedido.Estado.CANCELADO)
+
+        with self.assertRaises(ValidationError):
+            pedido.cambiar_estado(Pedido.Estado.PENDIENTE)
+
+    def test_cancelar_no_esta_disponible_todavia(self):
+        pedido = self.crear_pedido()
+
+        with self.assertRaises(ValidationError):
+            pedido.cambiar_estado(Pedido.Estado.CANCELADO)
+
+    def test_rechaza_estado_desconocido(self):
+        pedido = self.crear_pedido()
+
+        with self.assertRaises(ValidationError):
+            pedido.cambiar_estado("inexistente")
+
+    def test_accion_del_admin_actualiza_estado(self):
+        admin_user = get_user_model().objects.create_superuser(
+            "admin_estados",
+            "admin@example.com",
+            "ClaveSegura-2026!",
+        )
+        self.client.force_login(admin_user)
+        pedido = self.crear_pedido()
+
+        self.ejecutar_accion("marcar_en_preparacion", [pedido])
+
+        pedido.refresh_from_db()
+        self.assertEqual(pedido.estado, Pedido.Estado.EN_PREPARACION)
+
+    def test_accion_omite_pedidos_con_transicion_invalida(self):
+        admin_user = get_user_model().objects.create_superuser(
+            "admin_estados_mixto",
+            "admin2@example.com",
+            "ClaveSegura-2026!",
+        )
+        self.client.force_login(admin_user)
+        listo = self.crear_pedido(Pedido.Estado.EN_PREPARACION)
+        pendiente = self.crear_pedido()
+
+        self.ejecutar_accion("marcar_enviado", [listo, pendiente])
+
+        listo.refresh_from_db()
+        pendiente.refresh_from_db()
+        self.assertEqual(listo.estado, Pedido.Estado.ENVIADO)
+        self.assertEqual(pendiente.estado, Pedido.Estado.PENDIENTE)
+
+    def test_staff_sin_permiso_no_puede_cambiar_estado(self):
+        staff = get_user_model().objects.create_user(
+            "staff_solo_lectura",
+            "staff@example.com",
+            "ClaveSegura-2026!",
+            is_staff=True,
+        )
+        staff.user_permissions.add(
+            Permission.objects.get(codename="view_pedido")
+        )
+        self.client.force_login(staff)
+        pedido = self.crear_pedido()
+
+        self.ejecutar_accion("marcar_en_preparacion", [pedido])
+
+        pedido.refresh_from_db()
+        self.assertEqual(pedido.estado, Pedido.Estado.PENDIENTE)
