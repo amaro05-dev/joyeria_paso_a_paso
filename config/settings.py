@@ -1,5 +1,6 @@
 
 ####### CONFIGURACIÓN GENERAL DEL PROYECTO #############
+import os
 
 from pathlib import Path
 from decouple import config
@@ -133,3 +134,7 @@ MEDIA_ROOT = BASE_DIR / "media"
 LOGIN_URL = "cuentas:login"
 LOGIN_REDIRECT_URL = "catalogo:catalogo"
 LOGOUT_REDIRECT_URL = "catalogo:catalogo"
+
+
+WEBPAY_COMMERCE_CODE = os.getenv("WEBPAY_COMMERCE_CODE", "")
+WEBPAY_API_KEY = os.getenv("WEBPAY_API_KEY", "")

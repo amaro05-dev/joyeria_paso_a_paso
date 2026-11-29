@@ -1,0 +1,18 @@
+{% extends "catalogo/base.html" %}
+
+{% block title %}Redirigiendo a Webpay | Joyería{% endblock %}
+
+{% block content %}
+    <h1>Redirigiendo a Webpay…</h1>
+
+    <form id="form-webpay" method="post" action="{{ url }}">
+        <input type="hidden" name="token_ws" value="{{ token }}">
+        <noscript>
+            <button type="submit">Continuar a Webpay</button>
+        </noscript>
+    </form>
+
+    <script>
+        document.getElementById("form-webpay").submit();
+    </script>
+{% endblock %}

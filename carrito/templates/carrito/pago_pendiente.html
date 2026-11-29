@@ -1,0 +1,42 @@
+{% extends "catalogo/base.html" %}
+
+{% block title %}Pagar pedido #{{ pedido.pk }} | Joyería{% endblock %}
+
+{% block content %}
+    <h1>Pagar pedido #{{ pedido.pk }}</h1>
+
+    <p>Reservamos tus productos. Completa el pago para confirmar tu pedido.</p>
+
+    <div class="tabla-carrito-contenedor">
+        <table class="tabla-carrito">
+            <thead>
+                <tr>
+                    <th scope="col">Producto</th>
+                    <th scope="col">Cantidad</th>
+                    <th scope="col">Subtotal</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for detalle in detalles %}
+                    <tr>
+                        <td>{{ detalle.nombre_producto }}</td>
+                        <td>{{ detalle.cantidad }}</td>
+                        <td>${{ detalle.subtotal }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <p class="precio">Total a pagar: ${{ total }}</p>
+
+    <form method="post" action="{% url 'carrito:iniciar_pago' pedido.pk %}">
+        {% csrf_token %}
+        <button type="submit">Pagar con Webpay</button>
+    </form>
+
+    <form method="post" action="{% url 'carrito:cancelar_pendiente' pedido.pk %}">
+        {% csrf_token %}
+        <button type="submit">Cancelar pedido</button>
+    </form>
+{% endblock %}

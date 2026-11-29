@@ -9,6 +9,8 @@ from django.test import TestCase
 from django.urls import reverse 
 from uuid import uuid4
 
+from unittest.mock import MagicMock, patch
+
 from .models import Categoria, DetallePedido, Pedido, Producto, Pago
 
 from unittest.mock import patch
@@ -18,6 +20,9 @@ from .services import (
     confirmar_checkout,
     crear_pedido_desde_carrito,
 )
+
+from catalogo import pagos
+from catalogo.pagos import ErrorPago
 
 
 
@@ -1603,7 +1608,7 @@ class PedidoEstadoTests(TestCase):
         self.ejecutar_accion("marcar_en_preparacion", [pedido])
 
         pedido.refresh_from_db()
-        self.assertEqual(pedido.estado, Pedido.Estado.PENDIENTE)
+        self.assertEqual(pedido.estado, Pedido.Estado.PAGADO)
 
 
     def test_cancelar_pendiente_devuelve_stock(self):
@@ -1761,3 +1766,178 @@ class PagoModelTests(TestCase):
 
         with self.assertRaises(ProtectedError):
             pedido.delete()
+
+
+class PagosServicioTests(TestCase):
+    def setUp(self):
+        categoria = Categoria.objects.create(nombre="Anillos pagos", activa=True)
+        self.producto = Producto.objects.create(
+            categoria=categoria,
+            nombre="Anillo de plata",
+            precio=Decimal("10000.00"),
+            stock=8,
+            activo=True,
+        )
+        self.pedido = Pedido.objects.create(
+            nombre_comprador="Cliente de prueba",
+            email="cliente@example.com",
+            telefono="+56912345678",
+            empresa_envio=Pedido.EmpresaEnvio.STARKEN,
+            region="Región Metropolitana",
+            comuna="Santiago",
+            sucursal_envio="Sucursal de prueba",
+        )
+        DetallePedido.objects.create(
+            pedido=self.pedido,
+            producto=self.producto,
+            nombre_producto=self.producto.nombre,
+            precio_unitario=self.producto.precio,
+            cantidad=2,
+        )
+
+        parche = patch("catalogo.pagos._transaccion")
+        self.transaccion = parche.start().return_value
+        self.addCleanup(parche.stop)
+
+        self.transaccion.create.return_value = {
+            "token": "token-123",
+            "url": "https://webpay.example/form",
+        }
+
+    def iniciar(self):
+        return pagos.iniciar_pago(self.pedido, "http://testserver/retorno/")
+
+    def respuesta(self, pago, **cambios):
+        datos = {
+            "amount": pago.monto,
+            "status": "AUTHORIZED",
+            "buy_order": pago.buy_order,
+            "session_id": pago.session_id,
+            "card_detail": {"card_number": "6623"},
+            "authorization_code": "1213",
+            "response_code": 0,
+        }
+        datos.update(cambios)
+        return datos
+
+    def test_iniciar_pago_crea_pago_con_token_y_monto(self):
+        pago, url = self.iniciar()
+
+        self.assertEqual(pago.estado, Pago.Estado.INICIADO)
+        self.assertEqual(pago.token, "token-123")
+        self.assertEqual(pago.monto, 20000)
+        self.assertEqual(url, "https://webpay.example/form")
+
+    def test_iniciar_pago_rechaza_pedido_no_pendiente(self):
+        self.pedido.estado = Pedido.Estado.PAGADO
+        self.pedido.save()
+
+        with self.assertRaises(ErrorPago):
+            self.iniciar()
+
+    def test_nuevo_intento_expira_el_pago_anterior(self):
+        primero, _ = self.iniciar()
+        self.transaccion.create.return_value = {
+            "token": "token-456",
+            "url": "https://webpay.example/form",
+        }
+
+        segundo, _ = self.iniciar()
+
+        primero.refresh_from_db()
+        self.assertEqual(primero.estado, Pago.Estado.EXPIRADO)
+        self.assertEqual(segundo.estado, Pago.Estado.INICIADO)
+
+    def test_falla_de_transbank_deja_pedido_pendiente(self):
+        self.transaccion.create.side_effect = RuntimeError("sin conexión")
+
+        with self.assertRaises(ErrorPago):
+            self.iniciar()
+
+        self.pedido.refresh_from_db()
+        pago = self.pedido.pagos.get()
+        self.assertEqual(pago.estado, Pago.Estado.RECHAZADO)
+        self.assertEqual(self.pedido.estado, Pedido.Estado.PENDIENTE)
+
+    def test_retorno_aprobado_marca_pedido_pagado(self):
+        pago, _ = self.iniciar()
+        self.transaccion.commit.return_value = self.respuesta(pago)
+
+        resultado = pagos.procesar_retorno({"token_ws": "token-123"})
+
+        self.pedido.refresh_from_db()
+        self.producto.refresh_from_db()
+        self.assertEqual(resultado.estado, Pago.Estado.APROBADO)
+        self.assertEqual(resultado.ultimos_digitos, "6623")
+        self.assertEqual(self.pedido.estado, Pedido.Estado.PAGADO)
+        self.assertEqual(self.producto.stock, 8)
+
+    def test_retorno_rechazado_cancela_y_devuelve_stock(self):
+        pago, _ = self.iniciar()
+        self.transaccion.commit.return_value = self.respuesta(
+            pago,
+            status="FAILED",
+            response_code=-1,
+        )
+
+        resultado = pagos.procesar_retorno({"token_ws": "token-123"})
+
+        self.pedido.refresh_from_db()
+        self.producto.refresh_from_db()
+        self.assertEqual(resultado.estado, Pago.Estado.RECHAZADO)
+        self.assertEqual(self.pedido.estado, Pedido.Estado.CANCELADO)
+        self.assertEqual(self.producto.stock, 10)
+
+    def test_retorno_repetido_no_vuelve_a_confirmar(self):
+        pago, _ = self.iniciar()
+        self.transaccion.commit.return_value = self.respuesta(pago)
+
+        pagos.procesar_retorno({"token_ws": "token-123"})
+        pagos.procesar_retorno({"token_ws": "token-123"})
+
+        self.transaccion.commit.assert_called_once()
+
+    def test_pago_abortado_cancela_y_devuelve_stock(self):
+        self.iniciar()
+
+        resultado = pagos.procesar_retorno({"TBK_TOKEN": "token-123"})
+
+        self.pedido.refresh_from_db()
+        self.producto.refresh_from_db()
+        self.assertEqual(resultado.estado, Pago.Estado.ABORTADO)
+        self.assertEqual(self.pedido.estado, Pedido.Estado.CANCELADO)
+        self.assertEqual(self.producto.stock, 10)
+
+    def test_timeout_expira_pago_y_cancela_pedido(self):
+        pago, _ = self.iniciar()
+
+        resultado = pagos.procesar_retorno(
+            {"TBK_ORDEN_COMPRA": pago.buy_order, "TBK_ID_SESION": "x"}
+        )
+
+        self.pedido.refresh_from_db()
+        self.assertEqual(resultado.estado, Pago.Estado.EXPIRADO)
+        self.assertEqual(self.pedido.estado, Pedido.Estado.CANCELADO)
+
+    def test_token_desconocido_lanza_error(self):
+        with self.assertRaises(ErrorPago):
+            pagos.procesar_retorno({"token_ws": "no-existe"})
+
+    def test_monto_distinto_no_aprueba_el_pago(self):
+        pago, _ = self.iniciar()
+        self.transaccion.commit.return_value = self.respuesta(
+            pago,
+            amount=1,
+        )
+
+        with self.assertRaises(ErrorPago):
+            pagos.procesar_retorno({"token_ws": "token-123"})
+
+        pago.refresh_from_db()
+        self.pedido.refresh_from_db()
+        self.assertEqual(pago.estado, Pago.Estado.INICIADO)
+        self.assertEqual(self.pedido.estado, Pedido.Estado.PENDIENTE)
+
+    def test_retorno_sin_parametros_lanza_error(self):
+        with self.assertRaises(ErrorPago):
+            pagos.procesar_retorno({})

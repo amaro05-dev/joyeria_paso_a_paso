@@ -1,0 +1,15 @@
+{% extends "catalogo/base.html" %}
+
+{% block title %}No pudimos confirmar el pago | Joyería{% endblock %}
+
+{% block content %}
+    <h1>No pudimos confirmar tu pago</h1>
+
+    <p>
+        Ocurrió un problema al verificar la transacción con Webpay.
+        Si el cobro aparece en tu tarjeta, contáctanos con el número
+        de tu pedido. Si no, puedes volver a intentarlo.
+    </p>
+
+    <a href="{% url 'catalogo:catalogo' %}">Volver al catálogo</a>
+{% endblock %}

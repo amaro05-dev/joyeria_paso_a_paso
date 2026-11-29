@@ -10,8 +10,12 @@ from django.views.decorators.http import (
     require_POST,
 )
 
+from django.urls import reverse
+from django.views.decorators.csrf import csrf_exempt
+
 from catalogo.forms import PedidoCheckoutForm
-from catalogo.models import Pedido, Producto
+from catalogo.models import Pago, Pedido, Producto
+from catalogo.pagos import ErrorPago, iniciar_pago, procesar_retorno
 from catalogo.services import ErrorCheckout, confirmar_checkout
 
 from .forms import CantidadForm
@@ -20,6 +24,7 @@ from .forms import CantidadForm
 CLAVE_CARRITO = "carrito"
 CLAVE_CHECKOUT = "checkout_clave"
 CLAVE_PEDIDOS_PROPIOS = "pedidos_propios"
+CLAVE_PAGOS_RESTAURADOS = "pagos_restaurados"
 
 
 def obtener_carrito(request):
@@ -291,9 +296,12 @@ def checkout(request):
             request.session.pop(CLAVE_CHECKOUT, None)
             guardar_carrito(request, {})
 
-            messages.success(request, "Recibimos tu pedido.")
+            messages.success(
+                request,
+                "Reservamos tu pedido. Falta completar el pago.",
+            )
 
-            return redirect("carrito:pedido_recibido", pk=pedido.pk)
+            return redirect("carrito:pago_pendiente", pk=pedido.pk)
     else:
         initial = {}
 
@@ -317,8 +325,8 @@ def checkout(request):
     )
 
 
-@require_GET
-def pedido_recibido(request, pk):
+
+def obtener_pedido_propio(request, pk):
     pedido = get_object_or_404(
         Pedido.objects.prefetch_related("detalles"),
         pk=pk,
@@ -336,6 +344,50 @@ def pedido_recibido(request, pk):
     if not (es_propio_en_sesion or es_del_usuario):
         raise Http404("Pedido no encontrado.")
 
+    return pedido
+
+
+def restaurar_carrito(request, pedido):
+    if obtener_carrito(request):
+        return False
+
+    restaurados = request.session.get(CLAVE_PAGOS_RESTAURADOS, [])
+
+    if pedido.pk in restaurados:
+        return False
+
+    request.session[CLAVE_PAGOS_RESTAURADOS] = (restaurados + [pedido.pk])[-20:]
+
+    carrito = {}
+    detalles = pedido.detalles.select_related("producto__categoria")
+
+    for detalle in detalles:
+        producto = detalle.producto
+
+        if (
+            producto.activo
+            and producto.categoria.activa
+            and producto.stock > 0
+        ):
+            carrito[str(producto.pk)] = min(
+                detalle.cantidad,
+                producto.stock,
+            )
+
+    if not carrito:
+        return False
+
+    guardar_carrito(request, carrito)
+    return True
+
+
+@require_GET
+def pedido_recibido(request, pk):
+    pedido = obtener_pedido_propio(request, pk)
+
+    if pedido.estado == Pedido.Estado.PENDIENTE:
+        return redirect("carrito:pago_pendiente", pk=pedido.pk)
+
     return render(
         request,
         "carrito/pedido_recibido.html",
@@ -345,3 +397,133 @@ def pedido_recibido(request, pk):
             "total": pedido.total,
         },
     )
+
+
+@require_GET
+def pago_pendiente(request, pk):
+    pedido = obtener_pedido_propio(request, pk)
+
+    if pedido.estado != Pedido.Estado.PENDIENTE:
+        return redirect("carrito:pedido_recibido", pk=pedido.pk)
+
+    return render(
+        request,
+        "carrito/pago_pendiente.html",
+        {
+            "pedido": pedido,
+            "detalles": pedido.detalles.all(),
+            "total": pedido.total,
+        },
+    )
+
+
+@require_POST
+def iniciar_pago_webpay(request, pk):
+    pedido = obtener_pedido_propio(request, pk)
+
+    if pedido.estado != Pedido.Estado.PENDIENTE:
+        return redirect("carrito:pedido_recibido", pk=pedido.pk)
+
+    return_url = request.build_absolute_uri(
+        reverse("carrito:retorno_webpay")
+    )
+
+    try:
+        pago, url = iniciar_pago(pedido, return_url)
+    except ErrorPago as error:
+        messages.error(request, str(error))
+        return redirect("carrito:pago_pendiente", pk=pedido.pk)
+
+    return render(
+        request,
+        "carrito/redirigir_webpay.html",
+        {"url": url, "token": pago.token},
+    )
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def retorno_webpay(request):
+    parametros = request.POST if request.method == "POST" else request.GET
+
+    try:
+        pago = procesar_retorno(parametros)
+    except ErrorPago:
+        return redirect("carrito:pago_error")
+
+    return redirect("carrito:resultado_pago", buy_order=pago.buy_order)
+
+
+@require_GET
+def resultado_pago(request, buy_order):
+    pago = get_object_or_404(
+        Pago.objects.select_related("pedido"),
+        buy_order=buy_order,
+    )
+    pedido = obtener_pedido_propio(request, pago.pedido_id)
+
+    if pago.estado == Pago.Estado.APROBADO:
+        if pedido.estado in (
+            Pedido.Estado.PAGADO,
+            Pedido.Estado.EN_PREPARACION,
+            Pedido.Estado.ENVIADO,
+        ):
+            messages.success(request, "Recibimos tu pago.")
+            return redirect("carrito:pedido_recibido", pk=pedido.pk)
+
+        return render(
+            request,
+            "carrito/resultado_pago.html",
+            {"pago": pago, "pedido": pedido, "revision_manual": True},
+        )
+
+    carrito_restaurado = False
+
+    if pago.estado in (
+        Pago.Estado.RECHAZADO,
+        Pago.Estado.ABORTADO,
+        Pago.Estado.EXPIRADO,
+    ):
+        carrito_restaurado = restaurar_carrito(request, pedido)
+
+    return render(
+        request,
+        "carrito/resultado_pago.html",
+        {
+            "pago": pago,
+            "pedido": pedido,
+            "revision_manual": False,
+            "carrito_restaurado": carrito_restaurado,
+        },
+    )
+
+
+@require_GET
+def pago_error(request):
+    return render(request, "carrito/pago_error.html")
+
+
+@require_POST
+def cancelar_pendiente(request, pk):
+    pedido = obtener_pedido_propio(request, pk)
+
+    if pedido.pagos.filter(estado=Pago.Estado.INICIADO).exists():
+        messages.error(
+            request,
+            "Tienes un pago en curso. Espera a que termine o expire "
+            "antes de cancelar el pedido.",
+        )
+        return redirect("carrito:pago_pendiente", pk=pedido.pk)
+
+    if pedido.estado != Pedido.Estado.PENDIENTE:
+        return redirect("carrito:pedido_recibido", pk=pedido.pk)
+
+    pedido.cancelar()
+    restaurar_carrito(request, pedido)
+
+    messages.success(
+        request,
+        "Cancelamos tu pedido y dejamos tus productos en el carrito.",
+    )
+
+    return redirect("carrito:detalle")

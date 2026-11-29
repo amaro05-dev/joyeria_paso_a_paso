@@ -1,12 +1,19 @@
 from decimal import Decimal
 from uuid import UUID
+from unittest.mock import patch
 
 
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 from django.urls import reverse
 
-from catalogo.models import Categoria, Producto,Pedido
+from catalogo.models import (
+    Categoria,
+    DetallePedido,
+    Pago,
+    Pedido,
+    Producto,
+)
 
 
 class CarritoTests(TestCase):
@@ -679,3 +686,224 @@ class CheckoutViewTests(TestCase):
 
         self.assertEqual(respuesta.status_code, 403)
         self.assertEqual(Pedido.objects.count(), 0)
+
+class PagoVistasTests(TestCase):
+    def setUp(self):
+        categoria = Categoria.objects.create(nombre="Anillos vistas", activa=True)
+        self.producto = Producto.objects.create(
+            categoria=categoria,
+            nombre="Anillo de plata",
+            precio=Decimal("10000.00"),
+            stock=8,
+            activo=True,
+        )
+        self.pedido = Pedido.objects.create(
+            nombre_comprador="Cliente de prueba",
+            email="cliente@example.com",
+            telefono="+56912345678",
+            empresa_envio=Pedido.EmpresaEnvio.STARKEN,
+            region="Región Metropolitana",
+            comuna="Santiago",
+            sucursal_envio="Sucursal de prueba",
+        )
+        DetallePedido.objects.create(
+            pedido=self.pedido,
+            producto=self.producto,
+            nombre_producto=self.producto.nombre,
+            precio_unitario=self.producto.precio,
+            cantidad=2,
+        )
+
+        sesion = self.client.session
+        sesion["pedidos_propios"] = [self.pedido.pk]
+        sesion.save()
+
+        parche = patch("catalogo.pagos._transaccion")
+        self.transaccion = parche.start().return_value
+        self.addCleanup(parche.stop)
+
+        self.transaccion.create.return_value = {
+            "token": "token-123",
+            "url": "https://webpay.example/form",
+        }
+
+    def iniciar(self):
+        self.client.post(
+            reverse("carrito:iniciar_pago", args=[self.pedido.pk])
+        )
+        return Pago.objects.get(pedido=self.pedido)
+
+    def respuesta(self, pago, **cambios):
+        datos = {
+            "amount": pago.monto,
+            "status": "AUTHORIZED",
+            "buy_order": pago.buy_order,
+            "session_id": pago.session_id,
+            "card_detail": {"card_number": "6623"},
+            "authorization_code": "1213",
+            "response_code": 0,
+        }
+        datos.update(cambios)
+        return datos
+
+    def url_resultado(self, pago):
+        return reverse("carrito:resultado_pago", args=[pago.buy_order])
+
+    def test_pago_pendiente_muestra_el_pedido_propio(self):
+        respuesta = self.client.get(
+            reverse("carrito:pago_pendiente", args=[self.pedido.pk])
+        )
+
+        self.assertContains(respuesta, "Pagar con Webpay")
+
+    def test_pago_pendiente_ajeno_devuelve_404(self):
+        cliente_ajeno = Client()
+
+        respuesta = cliente_ajeno.get(
+            reverse("carrito:pago_pendiente", args=[self.pedido.pk])
+        )
+
+        self.assertEqual(respuesta.status_code, 404)
+
+    def test_iniciar_pago_envia_token_ws_a_webpay(self):
+        respuesta = self.client.post(
+            reverse("carrito:iniciar_pago", args=[self.pedido.pk])
+        )
+
+        self.assertContains(respuesta, 'name="token_ws"')
+        self.assertContains(respuesta, "token-123")
+        self.assertContains(respuesta, "https://webpay.example/form")
+
+    def test_iniciar_pago_rechaza_get(self):
+        respuesta = self.client.get(
+            reverse("carrito:iniciar_pago", args=[self.pedido.pk])
+        )
+
+        self.assertEqual(respuesta.status_code, 405)
+
+    def test_retorno_aprobado_marca_pedido_pagado(self):
+        pago = self.iniciar()
+        self.transaccion.commit.return_value = self.respuesta(pago)
+
+        respuesta = self.client.get(
+            reverse("carrito:retorno_webpay"),
+            {"token_ws": "token-123"},
+        )
+
+        self.assertRedirects(
+            respuesta,
+            self.url_resultado(pago),
+            fetch_redirect_response=False,
+        )
+        self.pedido.refresh_from_db()
+        self.assertEqual(self.pedido.estado, Pedido.Estado.PAGADO)
+
+    def test_retorno_por_post_funciona_sin_sesion_ni_csrf(self):
+        pago = self.iniciar()
+        self.transaccion.commit.return_value = self.respuesta(pago)
+        cliente_webpay = Client(enforce_csrf_checks=True)
+
+        respuesta = cliente_webpay.post(
+            reverse("carrito:retorno_webpay"),
+            {"token_ws": "token-123"},
+        )
+
+        self.assertEqual(respuesta.status_code, 302)
+        self.pedido.refresh_from_db()
+        self.assertEqual(self.pedido.estado, Pedido.Estado.PAGADO)
+
+    def test_resultado_aprobado_lleva_a_pedido_recibido(self):
+        pago = self.iniciar()
+        self.transaccion.commit.return_value = self.respuesta(pago)
+        self.client.get(
+            reverse("carrito:retorno_webpay"),
+            {"token_ws": "token-123"},
+        )
+
+        respuesta = self.client.get(self.url_resultado(pago))
+
+        self.assertRedirects(
+            respuesta,
+            reverse("carrito:pedido_recibido", args=[self.pedido.pk]),
+            fetch_redirect_response=False,
+        )
+
+    def test_pago_rechazado_cancela_y_restaura_carrito(self):
+        pago = self.iniciar()
+        self.transaccion.commit.return_value = self.respuesta(
+            pago,
+            status="FAILED",
+            response_code=-1,
+        )
+        self.client.get(
+            reverse("carrito:retorno_webpay"),
+            {"token_ws": "token-123"},
+        )
+
+        respuesta = self.client.get(self.url_resultado(pago))
+
+        self.assertContains(respuesta, "Tu pago fue rechazado")
+        self.pedido.refresh_from_db()
+        self.producto.refresh_from_db()
+        self.assertEqual(self.pedido.estado, Pedido.Estado.CANCELADO)
+        self.assertEqual(self.producto.stock, 10)
+        self.assertEqual(
+            self.client.session["carrito"],
+            {str(self.producto.pk): 2},
+        )
+
+    def test_resultado_de_pedido_ajeno_devuelve_404(self):
+        pago = self.iniciar()
+
+        respuesta = Client().get(self.url_resultado(pago))
+
+        self.assertEqual(respuesta.status_code, 404)
+
+    def test_retorno_sin_parametros_lleva_a_pago_error(self):
+        respuesta = self.client.get(reverse("carrito:retorno_webpay"))
+
+        self.assertRedirects(
+            respuesta,
+            reverse("carrito:pago_error"),
+            fetch_redirect_response=False,
+        )
+
+    def test_cancelar_pendiente_devuelve_stock_y_restaura_carrito(self):
+        respuesta = self.client.post(
+            reverse("carrito:cancelar_pendiente", args=[self.pedido.pk])
+        )
+
+        self.assertRedirects(
+            respuesta,
+            reverse("carrito:detalle"),
+            fetch_redirect_response=False,
+        )
+        self.pedido.refresh_from_db()
+        self.producto.refresh_from_db()
+        self.assertEqual(self.pedido.estado, Pedido.Estado.CANCELADO)
+        self.assertEqual(self.producto.stock, 10)
+        self.assertEqual(
+            self.client.session["carrito"],
+            {str(self.producto.pk): 2},
+        )
+
+    def test_no_cancela_si_hay_pago_en_curso(self):
+        self.iniciar()
+
+        self.client.post(
+            reverse("carrito:cancelar_pendiente", args=[self.pedido.pk])
+        )
+
+        self.pedido.refresh_from_db()
+        self.assertEqual(self.pedido.estado, Pedido.Estado.PENDIENTE)
+
+    def test_pedido_recibido_pendiente_redirige_al_pago(self):
+        respuesta = self.client.get(
+            reverse("carrito:pedido_recibido", args=[self.pedido.pk])
+        )
+
+        self.assertRedirects(
+            respuesta,
+            reverse("carrito:pago_pendiente", args=[self.pedido.pk]),
+            fetch_redirect_response=False,
+        )

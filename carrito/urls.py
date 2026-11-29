@@ -17,4 +17,34 @@ urlpatterns = [
         views.pedido_recibido,
         name="pedido_recibido",
     ),
+        path(
+        "pedido/<int:pk>/pago/",
+        views.pago_pendiente,
+        name="pago_pendiente",
+    ),
+    path(
+        "pedido/<int:pk>/pagar/",
+        views.iniciar_pago_webpay,
+        name="iniciar_pago",
+    ),
+    path(
+        "pedido/<int:pk>/cancelar/",
+        views.cancelar_pendiente,
+        name="cancelar_pendiente",
+    ),
+    path(
+        "webpay/retorno/",
+        views.retorno_webpay,
+        name="retorno_webpay",
+    ),
+    path(
+        "pago/error/",
+        views.pago_error,
+        name="pago_error",
+    ),
+    path(
+        "pago/<str:buy_order>/",
+        views.resultado_pago,
+        name="resultado_pago",
+    ),
 ]

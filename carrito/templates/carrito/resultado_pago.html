@@ -1,0 +1,33 @@
+{% extends "catalogo/base.html" %}
+
+{% block title %}Resultado del pago | Joyería{% endblock %}
+
+{% block content %}
+    <h1>Resultado del pago</h1>
+
+    {% if revision_manual %}
+        <p>
+            Webpay aprobó tu pago, pero no pudimos dejar el pedido
+            #{{ pedido.pk }} como pagado. Contáctanos e indica el código
+            de orden {{ pago.buy_order }}.
+        </p>
+    {% elif pago.estado == "rechazado" %}
+        <p>Tu pago fue rechazado. No se realizó ningún cobro.</p>
+    {% elif pago.estado == "abortado" %}
+        <p>Cancelaste el pago en Webpay. No se realizó ningún cobro.</p>
+    {% elif pago.estado == "expirado" %}
+        <p>Se agotó el tiempo para pagar. No se realizó ningún cobro.</p>
+    {% else %}
+        <p>Tu pago aún se está procesando. Revisa de nuevo en unos minutos.</p>
+    {% endif %}
+
+    {% if pago.estado == "rechazado" or pago.estado == "abortado" or pago.estado == "expirado" %}
+        <p>El pedido #{{ pedido.pk }} fue cancelado y liberamos el stock.</p>
+
+        {% if carrito_restaurado %}
+            <p>Dejamos tus productos en el carrito para que puedas intentarlo otra vez.</p>
+        {% endif %}
+    {% endif %}
+
+    <a href="{% url 'carrito:detalle' %}">Volver al carrito</a>
+{% endblock %}
